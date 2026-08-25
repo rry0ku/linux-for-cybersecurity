@@ -1,0 +1,139 @@
+# File Management and manipulation
+
+1. pwd
+  prints the current working directory
+
+2. ls
+  list the files within the current directory
+
+3. ls -l
+  list the files in the format of a table
+
+4. ls -a
+  list all the files including hidden files in a directory
+
+5. ls -al
+  displays all the files including hidden files in a table view
+
+6. ls -lh
+  displays the size of a file in KBs
+
+7. ls -lR
+  lists the files and the sub directories recursively
+
+8. cd ..
+  moves back to the previous directory
+
+9. touch
+usage - touch file.txt (or can be any extension)
+
+10. echo "hello"
+prints hello in the terminal
+
+11. echo "hello world" > file.txt
+redirects hello world to file.txt
+
+12. cat
+prints the content of a file
+
+13. cat /etc/passwd > passwd.txt
+redirects the output of cat /etc/passwd to passwd.txt
+
+14. rm
+removes/deletes the files
+
+15. mkdir
+creates a directory
+
+16. rm -r ThisIsAdirectory
+deletes a directory
+
+17. cp hello.txt ThisIsAdirectory/
+copies hello.txt to ThisIsAdirectory
+
+18. mv hello.txt ThisIsAdirectory/
+moves hello.txt from the current directory to ThisIsAdirectory
+
+19. mv passwd.txt nopasswd.txt
+changes the file name
+
+20. write some vim commands here and how to use it for a first time user
+
+# File and directory permissions
+
+1. Symbolic Format
+
+r - read
+w - write
+x - executable
+
+suppose there is a file test.sh with permissions -> -rw-r--r--
+
+the first coulumn is for the owner, 2nd is for the group and the 3rd is for all other users on the system
+
+chmod - used for changing the file permissions
+
+for eg: chmod u+rwx test.sh (gives read, write and execute permissions)
+
+u  → user/owner
+g  → group
+o  → others
+a  → all
+
+r  → read
+w  → write
+x  → execute
+
++  → add
+-  → remove
+=  → set exactly
+
+chmod u-rwx test.sh (removes all the permissions for the user)
+
+So the basic pattern is:
+chmod [who][+/-][permissions] file
+       │     │       │
+       │     │       └── r, w, x
+       │     └────────── + add / - remove
+       └──────────────── u, g, o, a
+
+2. Octal Format
+
+r-- = 4
+-w- = 2
+--x = 1
+
+rw- = 4 + 2 = 6
+r-x = 4 + 1 = 5
+-wx = 2 + 1 = 3
+rwx = 4 + 2 + 1 = 7
+--- = 0
+
+So,
+
+rwx = 7
+rw- = 6
+r-x = 5
+r-- = 4
+-wx = 3
+-w- = 2
+--x = 1
+--- = 0
+
+permissions have 3 groups
+        user   group   others
+         ↓       ↓       ↓
+        rwx     rwx     rwx
+
+Eg: rwxr-xr--
+
+Break it up:
+rwx | r-x | r--
+ 7  |  5  |  4
+
+Therefore, chmod 754 test.sh
+
+means:
+User:   7 → rwx
+Group:  5 → r-x
+Others: 4 → r--
