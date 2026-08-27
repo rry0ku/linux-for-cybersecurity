@@ -1,7 +1,5 @@
 # Linux for Cybersecurity: A Self-Contained Textbook
 
-> Start at Chapter 0. Read in order. Every term is defined before it is used. Every command is explained before it is trusted. By the end, you should be able to sit at any Linux box — a server, a CTF box, a compromised host, your own workstation — and reason about it like a security professional, not just type commands you memorized.
-
 ---
 
 ## Table of Contents
@@ -98,6 +96,21 @@ Concretely, the path is:
 9. **Visibility and depth** (logging, privilege escalation, containers, forensics) — how to *see* what a system is doing and reason about its weaknesses.
 10. **Reference** — enumeration methodology, command index, labs, and a roadmap for continued learning.
 
+```
+  1.What Linux Is ──► 2.Filesystem ──► 3.Reading/Finding ──► 4.Permissions/Identity
+                                                                       │
+        ┌──────────────────────────────────────────────────────────┘
+        ▼
+  5.The Shell ──► 6.Running System ──► 7.Networking ──► 8.Remote Access/Defense
+                                                                       │
+        ┌──────────────────────────────────────────────────────────┘
+        ▼
+  9.Visibility & Depth ──► 10.Reference
+  (logging, privesc, containers, forensics)
+
+  Each stage assumes EVERY earlier stage is already solid — nothing forward-references.
+```
+
 Every chapter tells you, near its start, what it assumes you already know and why you're learning it now. If you ever feel lost, you can trust that the prerequisite was taught earlier — go back and find it rather than searching externally.
 
 ### How each topic is taught
@@ -139,6 +152,24 @@ Why this distinction matters for you: different distros (Ubuntu, Debian, Fedora,
 
 ### 1.2 Kernel space vs. user space
 
+```
+   ┌─────────────────────────────────────────────────────────┐
+   │                      USER SPACE                          │
+   │   your shell   text editor   web server   `ls`  scripts  │
+   │        │             │            │          │           │
+   │        └─────────────┴─────┬──────┴──────────┘           │
+   └──────────────────────────── │ ─────────────────────────── ┘
+                          syscalls only
+                    (open, read, write, fork,
+                     connect — the ONLY door in)
+   ┌──────────────────────────── ▼ ─────────────────────────── ┐
+   │                     KERNEL SPACE                          │
+   │      full hardware access — CPU, memory, disks, network   │
+   └─────────────────────────────────────────────────────────┘
+
+   A bug/exploit that crosses this line = privilege escalation (Ch.25)
+```
+
 Every running program falls into one of two privilege domains:
 
 - **Kernel space**: the kernel itself, and kernel modules (like device drivers). Code here has unrestricted access to hardware and memory. A bug or malicious code here can compromise the entire machine.
@@ -157,6 +188,18 @@ The most common Linux shell is **Bash** (Bourne Again SHell). Others exist (`zsh
 A critical mental model: **the shell is just a program that launches other programs.** When you type `ls`, Bash doesn't have magical built-in knowledge of what "list files" means baked into its core (a few commands, called **builtins**, actually are baked in — like `cd`, discussed in Chapter 2 — but most are not). For most commands, Bash searches for a program file named `ls` somewhere on disk, and asks the kernel to run it as a new **process** (a running instance of a program — formally defined in Chapter 14). The output you see is that program writing text, which the kernel routes back to your terminal.
 
 ### 1.4 Distributions and package families
+
+```
+                    Linux KERNEL  (same underlying behavior everywhere)
+                          │
+        ┌─────────────────┼──────────────────┐
+        ▼                  ▼                   ▼
+   Debian family      Red Hat family       Arch family
+   (apt / dpkg)        (dnf / rpm)          (pacman)
+        │                  │
+   Ubuntu, Kali,      Fedora, RHEL,
+   Parrot OS          CentOS/Rocky
+```
 
 You'll encounter distros grouped into a few major "families," differing mainly in package management (Chapter 15) and some file layout conventions:
 
@@ -1351,6 +1394,19 @@ Permissions (Chapter 7) only matter in relation to *who* is asking — this chap
 
 ### 8.1 UID and GID
 
+```
+   The kernel doesn't see "telos" — it sees a NUMBER:
+
+   username "telos"  ──lookup──►  UID 1000  ──this is what the
+                                               kernel actually
+                                               compares against
+                                               every file's owner
+
+   UID  0        → always ROOT, no matter what the account is NAMED
+   UID  1–999    → system/service accounts (www-data, mysql, sshd...)
+   UID  1000+    → regular human users
+```
+
 Internally, the kernel does not think in usernames — it thinks in numbers. Every user has a **UID (User ID)**, and every group has a **GID (Group ID)**. Usernames are a human-friendly label mapped to a UID; the kernel's actual permission checks (Chapter 7) compare the UID/GID of the requesting process against the UID/GID stored in a file's inode.
 
 - **UID 0** is always **root**, the superuser, regardless of what the account is *named* — if any account has UID 0, it has full root privilege, even if renamed. This is a real technique attackers use for persistence: creating or modifying a low-profile-named account to have UID 0.
@@ -1433,6 +1489,20 @@ You now understand users, groups, and the root/UID-0 concept. This chapter cover
 
 ### 9.1 Why not just use root all the time?
 
+```
+   WITHOUT sudo (bad habit):              WITH sudo (least privilege):
+
+   you ──login as root──► everything      you ──login as YOU──► normal work,
+        you do, forever, is                    unprivileged, low blast radius
+        full-privilege, unlogged                     │
+        per-action                                   ▼ sudo <one command>
+                                              ┌───────────────────┐
+                                              │ briefly elevated,  │
+                                              │ LOGGED, then back  │
+                                              │ to normal you      │
+                                              └───────────────────┘
+```
+
 This is a **least privilege** question, one of the foundational principles of security engineering: every process and every session should run with the *minimum* privilege necessary for its task, for the shortest necessary time. Operating permanently as root means every mistake, every bug in a program you run, and every compromised piece of software you execute has *full system privilege* by default, with no barrier at all. `sudo` exists to let you stay in an unprivileged account by default and elevate deliberately, briefly, and (critically) *auditably* — every `sudo` invocation is logged (Chapter 24), whereas actions taken while directly logged in as root offer no such per-command accountability trail.
 
 ### 9.2 Using `sudo`
@@ -1492,6 +1562,20 @@ In practice, most distros configure `~/.bash_profile` (or `.profile`) to simply 
 **`~/.bashrc`** is where you customize your personal interactive shell: aliases, prompt appearance, environment variables, shell options. **`/etc/bash.bashrc`** and **`/etc/profile`** are the system-wide equivalents, affecting every user unless overridden.
 
 ### 10.2 Environment variables and `$PATH`
+
+```
+   you type:  ls
+
+   Bash searches $PATH LEFT TO RIGHT, stops at first match:
+
+   /usr/local/sbin : /usr/local/bin : /usr/sbin : /usr/bin : /sbin : /bin
+        │                 │              │            │
+        no match          no match       no match      ls FOUND HERE ──► runs /usr/bin/ls
+                                                          (search stops)
+
+   ⚠ if a WRITABLE directory sat earlier in this list, an attacker's
+     fake "ls" would run INSTEAD — see Chapter 25.2
+```
 
 An **environment variable** is a named value available to a process and everything it launches (its **child processes** inherit a copy of the parent's environment — a concept that will click fully once you reach Chapter 14). Set one for your current shell with:
 ```
@@ -1588,6 +1672,15 @@ Bash lets you manage multiple running commands within one terminal session:
 
 ### 11.4 Signals
 
+```
+   kill PID           →  SIGTERM (15)  →  "please shut down cleanly"  (default, polite)
+   kill -9 PID          →  SIGKILL (9)   →  "you're gone, NOW"  (cannot be caught/ignored)
+   Ctrl+C                 →  SIGINT (2)    →  "please stop" (foreground process)
+   Ctrl+Z                   →  SIGSTOP (19)  →  "pause" (cannot be caught/ignored)
+
+           ALWAYS TRY SIGTERM FIRST  ──(no response)──►  THEN SIGKILL
+```
+
 A **signal** is a limited, standardized way for the kernel (or another process, or you) to notify a running process of an event — most commonly, a request to terminate, pause, or reload configuration. This directly connects to job control above and to `kill`/process management in Chapter 14.
 
 The signals you must know:
@@ -1611,6 +1704,19 @@ The crucial distinction to internalize: **`SIGTERM` asks; `SIGKILL` forces.** Al
 Everything from Chapters 4, 6, 10, and 11 (streams, exit codes, `grep`/`find`, `$PATH`, expansion, quoting) comes together here. Scripting is how you turn manual investigation into repeatable tooling — exactly what security automation, enumeration scripts, and monitoring tooling are built from.
 
 ### 12.1 The shebang
+
+```
+   myscript.sh:
+   ┌────────────────────────┐
+   │ #!/bin/bash             │ ◄── kernel reads THIS line when you `execute` the file
+   │ echo "Hello, $NAME"     │      and hands the REST of the file to /bin/bash to run
+   └────────────────────────┘
+
+   $ chmod +x myscript.sh   ──►  $ ./myscript.sh
+                                     │
+                                     kernel sees the shebang,
+                                     launches /bin/bash, gives it this file
+```
 
 Every script should begin with a **shebang** line — `#!` followed by the absolute path to the interpreter that should run the script:
 ```bash
@@ -1961,6 +2067,15 @@ Software comes from **repositories** — servers (maintained by the distro, or t
 ### 15.2 Debian-family: `apt` and `dpkg`
 
 ```
+   remote REPOSITORY  ──apt update──►  LOCAL package index (metadata only,
+   (signed, trusted)                    nothing installed yet)
+                                              │
+                                              ▼ apt install / apt upgrade
+                                        actual .deb packages downloaded
+                                        and installed via dpkg
+```
+
+```
 $ sudo apt update                  # refresh the LOCAL LIST of available packages/versions from repositories (does NOT install/upgrade anything itself)
 $ sudo apt upgrade                 # actually upgrade all installed packages to their latest available version
 $ sudo apt install nmap            # install a package (and its dependencies)
@@ -2026,6 +2141,17 @@ $ du -sh /var/log/* | sort -rh | head    # find the biggest offenders under /var
 
 ### 16.2 Mounting and `/etc/fstab`
 
+```
+   BEFORE mount:                     AFTER  mount /dev/sdb1 /mnt:
+
+   /                                 /
+   ├── home                         ├── home
+   ├── var                          ├── var
+   └── mnt  (empty)                 └── mnt  ──► [ contents of /dev/sdb1
+                                                     now appear HERE,
+                                                     as ordinary paths ]
+```
+
 **Mounting** is the act of attaching a filesystem (a partition, a USB drive, a network share) into the directory tree at a chosen mount point, making its contents accessible as ordinary paths.
 ```
 $ lsblk                          # list block devices (disks/partitions) and their mount points, if any
@@ -2073,6 +2199,17 @@ A practical but essential skill — for transferring evidence, backups, deployme
 **Archiving** bundles multiple files/directories into a single file, preserving structure (paths, permissions, ownership) — it does **not** by itself make anything smaller. **Compression** reduces the size of data using an encoding algorithm, and can be applied to a single file or to an archive. These are separate, composable operations, though `tar` (below) is commonly used to do both in one command.
 
 ### 17.2 `tar`
+
+```
+   folder/                    tar -cvf              tar -czvf
+   ├── a.txt                  (ARCHIVE only,         (archive AND
+   ├── b.txt      ──────►      same total size)       gzip-compress)
+   └── c.txt                        │                       │
+                                     ▼                       ▼
+                              archive.tar             archive.tar.gz
+                              (bundled, NOT           (bundled AND
+                               smaller)                 smaller)
+```
 
 **`tar`** ("tape archive," a name surviving from the era of magnetic tape backups) is the standard Linux archiving tool.
 ```
@@ -2233,6 +2370,17 @@ $ dig @1.1.1.1 example.com          # query a SPECIFIC DNS server directly, bypa
 
 ### 19.4 `netstat` vs `ss`: connections and listening ports
 
+```
+   $ ss -tulnp
+
+   tcp  LISTEN  0.0.0.0:22     sshd    ◄── bound to EVERY interface — reachable
+                                            from the network
+   tcp  LISTEN  127.0.0.1:3306 mysqld  ◄── bound to LOOPBACK only — reachable
+                                            ONLY from this same machine
+
+        0.0.0.0  = "everywhere"          127.0.0.1 = "only me"
+```
+
 **`netstat`** is the traditional tool for viewing network connections and listening ports — like `ifconfig`, it's part of the older `net-tools` package and is **deprecated**/often absent by default on modern distros.
 
 **`ss`** ("socket statistics") is the modern replacement, faster (it reads directly from kernel data structures rather than parsing `/proc/net/tcp` line by line the way `netstat` historically did) and is what you should default to:
@@ -2312,6 +2460,16 @@ Every connection you make normally reveals your public IP address to the destina
 
 ### 20.2 Tor
 
+```
+   YOU ──►[ GUARD relay ]──►[ MIDDLE relay ]──►[ EXIT relay ]──► destination
+           sees YOUR IP,      sees NEITHER       sees the         sees the
+           not destination    IP nor dest        destination,     EXIT's IP,
+                                                   not YOUR IP      not yours
+
+   Each relay peels off exactly ONE layer of encryption — "onion routing."
+   No single relay ever knows BOTH who you are AND where you're going.
+```
+
 **Tor** ("The Onion Router") routes your traffic through (by default) **three** volunteer-run relays before it reaches its destination, using **layered encryption** ("onion routing"): your traffic is wrapped in multiple encryption layers, one per relay, and each relay can only decrypt (peel off) exactly one layer — learning only the *previous* and *next* hop, never the full path, and never both "who you are" and "what you're accessing" simultaneously. The three-relay structure specifically is: an **entry/guard relay** (which sees your real IP, but not your destination or traffic content), a **middle relay** (sees neither your IP nor your destination — purely relays between the other two), and an **exit relay** (which sees your destination and, for unencrypted traffic, its content, but not your real IP).
 
 Using Tor:
@@ -2349,6 +2507,15 @@ This forces that specific command's connections through the configured proxy cha
 You now understand networking, ports, and process/service management deeply enough to properly understand SSH — not just how to run it, but why its security model works the way it does.
 
 ### 21.1 What SSH is and how the security model works
+
+```
+   PRIVATE key (never leaves your machine)      PUBLIC key (shared freely)
+            │                                              │
+            │  produces a SIGNATURE proving you            │  server checks the
+            │  hold the private key, WITHOUT                  signature against
+            └──────────────sending it──────────────────────► THIS, already on file
+                                                               in authorized_keys
+```
 
 **SSH (Secure Shell)** provides an encrypted channel between two machines, primarily used for remote login (a shell on a remote machine, as if you were sitting at it) but also for file transfer (`scp`, `sftp`) and tunneling other traffic. It runs as a service — `sshd`, the daemon — conventionally listening on port 22 (Chapter 18.4), started/managed exactly like any other service via `systemctl` (Chapter 14.4).
 
@@ -2441,6 +2608,15 @@ You now understand ports, services, and SSH hardening — a firewall is the netw
 
 ### 22.1 What a firewall does, conceptually
 
+```
+   incoming packet ──► [ RULE 1? ] ──no──► [ RULE 2? ] ──no──► [ default policy ]
+                            │yes                │yes                  │
+                            ▼                    ▼                    ▼
+                        ACCEPT/DENY          ACCEPT/DENY          ACCEPT/DENY
+
+   Rules are checked TOP TO BOTTOM — first match wins, evaluation stops there.
+```
+
 A **firewall** inspects network traffic (packets) as they arrive at, leave, or pass through a machine, and decides — based on a configured set of **rules** — whether to **allow**, **deny** (block, often silently), or **reject** (block, with an explicit rejection response sent back) each one. Rules typically match on source/destination IP, source/destination port, and protocol (TCP/UDP, Chapter 18.4) — everything you already know how to reason about from Chapters 18–19.
 
 The underlying Linux kernel firewall framework has evolved over time: **iptables** (built on an older kernel framework called **Netfilter**) has been the long-standing standard; **nftables** is its modern successor, now the default backend on most current distros (sometimes with `iptables` commands transparently translated to `nftables` under the hood for compatibility). **UFW** ("Uncomplicated Firewall") is a simplified, user-friendly *front end* that generates `iptables`/`nftables` rules for you — you should generally reach for UFW first for straightforward host firewall needs, and understand `iptables`/`nftables` directly for anything more complex or when working on a system without UFW installed.
@@ -2504,6 +2680,17 @@ Any internet-facing SSH server is constantly probed by automated bots attempting
 
 ### 23.2 How Fail2Ban works, mechanically
 
+```
+   /var/log/auth.log ──watched by──► FILTER (regex: "Failed password")
+                                            │
+                                    5 failures in 600s? ──► JAIL triggers
+                                            │
+                                            ▼
+                                  ACTION: add firewall rule
+                                  blocking that source IP
+                                  for bantime seconds
+```
+
 Fail2Ban runs as its own daemon (`fail2ban-server`, Chapter 14.3's daemon concept) and is built from three cooperating pieces:
 
 - **Jails**: a jail is a specific monitoring configuration for one service (e.g., `sshd`) — which log file to watch, which pattern (**filter**) identifies a failure, how many failures within what time window trigger a ban, and how long the ban lasts.
@@ -2547,6 +2734,14 @@ Referenced constantly since Chapter 4 — now the formal treatment of where logs
 Every meaningful action on a Linux system — a login attempt, a `sudo` invocation, a service starting or crashing, a kernel warning, an application error — can and should be recorded somewhere, because **logs are the primary evidence trail** for troubleshooting, auditing, and incident response. Understanding *where* different kinds of events land, and *how* they get there, is what turns "I have a folder full of text files" into an actual investigative capability.
 
 ### 24.2 `journald`: the systemd logging system
+
+```
+   kernel ──┐
+            ├──► journald (binary, structured, indexed) ──► journalctl -u sshd
+   systemd ─┤            │
+   units   ─┘            └──feeds a copy to──► rsyslog ──► plain-text files
+                                                             under /var/log/
+```
 
 Since most modern distros use systemd (Chapter 14.3), **`journald`** is the systemd component that collects log data from the kernel, from systemd itself, and from any service started by systemd (which captures its stdout/stderr, Chapter 4.1, automatically) — storing it in a structured, indexed **binary** format (not plain text files), queried with:
 ```
@@ -2644,6 +2839,16 @@ This section is written, and should be read, as an **enumeration/auditing checkl
 
 ### 25.3 Linux capabilities: privilege, unbundled
 
+```
+   SUID (all-or-nothing):              Capabilities (narrow, specific):
+
+   process runs as FULL owner          process gets ONLY the exact
+   identity — every root privilege     privilege it needs:
+   the owner has, whether needed          CAP_NET_BIND_SERVICE  (bind <1024)
+   or not                                 CAP_NET_RAW           (raw packets)
+                                           ...dozens more, independently grantable
+```
+
 Recall SUID from Chapter 7.8: it grants a process the **full** identity (and therefore full privilege set) of the file's owner, all-or-nothing. **Linux capabilities** solve the "all-or-nothing" problem by breaking root's traditionally monolithic privilege into dozens of **discrete, independently grantable units** — a program can be given *exactly* the specific privileged abilities it needs, without full root.
 
 A few concrete examples: `CAP_NET_BIND_SERVICE` allows binding to privileged ports below 1024 (Chapter 18.4) without full root (this is how some modern services listen on port 80/443 while running as an unprivileged user, a direct, safer alternative to either running as root or relying on SUID); `CAP_NET_RAW` allows raw packet capture (this is what genuinely, precisely permits `tcpdump`/`ping` to function for non-root users on systems configured this way, connecting directly to Chapter 19.1 and 20.6); `CAP_SYS_ADMIN` is a notably broad, catch-all capability that in practice grants such wide-ranging privilege it should be treated with nearly the same caution as full root.
@@ -2669,6 +2874,25 @@ Every item in 25.2 is something you can now read, understand structurally, and c
 Everything you've learned about processes, filesystems, users, networking, and privilege applies *inside* a container too — this chapter is about how containers isolate (or fail to isolate) all of that from the host.
 
 ### 26.1 Virtualization vs. containers — a critical distinction
+
+```
+   VIRTUAL MACHINES:                    CONTAINERS:
+
+   ┌────────┐ ┌────────┐               ┌────────┐ ┌────────┐
+   │ Guest  │ │ Guest  │               │Process │ │Process │
+   │ KERNEL │ │ KERNEL │               │  A     │ │  B     │
+   ├────────┤ ├────────┤               └───┬────┘ └───┬────┘
+   │  VM A  │ │  VM B  │               ─────┴───┬──────┴─────
+   └───┬────┘ └───┬────┘                  namespaces / cgroups
+    ───┴─Hypervisor┴───                  ────────┬─────────────
+   ┌─────────────────┐                     ONE SHARED HOST KERNEL
+   │   Host kernel    │                  ┌─────────────────────┐
+   └─────────────────┘                   │     Host kernel      │
+                                          └─────────────────────┘
+   strong isolation:                     weaker isolation:
+   separate kernels                      one kernel bug/misconfig
+                                          can affect every container
+```
 
 **Virtualization** (VMs, via a **hypervisor** like KVM, VirtualBox, or VMware) runs a **complete separate operating system**, including its own kernel, on top of virtualized hardware — genuinely strong isolation, because a VM's kernel never directly shares the host kernel; a compromise inside the VM must additionally break out of hardware-level virtualization to touch the host at all.
 
@@ -2704,6 +2928,16 @@ Anyone able to run this (i.e., anyone in the `docker` group, or with `sudo` acce
 The final depth chapter, tying together inodes (Chapter 3), permissions (Chapter 7), and logging (Chapter 24) into the specific discipline of examining evidence on a filesystem.
 
 ### 27.1 The three timestamps, precisely
+
+```
+        mtime                atime                  ctime
+   (content changed)     (last READ/opened)    (METADATA changed —
+        │                     │                 perms, owner, OR content)
+        ▼                     ▼                      ▼
+   what `ls -l`          often disabled          what an attacker
+   shows by default       for performance         CANNOT fake with
+                                                    plain `touch`
+```
 
 Every inode (Chapter 3.2) actually tracks **three** distinct timestamps, commonly confused:
 
