@@ -1,5 +1,7 @@
 # Linux for Cybersecurity: A Self-Contained Textbook
 
+> Start at Chapter 0. Read in order. Every term is defined before it is used. Every command is explained before it is trusted. By the end, you should be able to sit at any Linux box — a server, a CTF box, a compromised host, your own workstation — and reason about it like a security professional, not just type commands you memorized.
+
 ---
 
 ## Table of Contents
@@ -182,6 +184,25 @@ Unlike Windows (`C:\`, `D:\`, separate drive letters), Linux has **one single tr
 
 Linux distros follow a shared convention called the **Filesystem Hierarchy Standard (FHS)**, which defines what each top-level directory under `/` is *for*. Knowing this map lets you predict where to find things on *any* distro, and — critically for security work — lets you recognize when something is in the *wrong* place (a classic sign of a compromised system, e.g., an executable hiding in `/tmp` or a modified binary in `/usr/bin`).
 
+```
+/
+├── bin, sbin ──────► essential command binaries (often → /usr/bin, /usr/sbin)
+├── etc ────────────► CONFIG ONLY, no binaries    (sshd_config, passwd, sudoers, fstab, crontab...)
+├── home ───────────► regular users' personal directories
+├── root ───────────► root's OWN home (not inside /home)
+├── var ────────────► data that CHANGES at runtime
+│   └── log ────────►    ★ system/app logs live here
+├── tmp ────────────► world-writable, often wiped on reboot   ⚠ common malware staging ground
+├── usr ────────────► the bulk of installed software
+│   ├── bin, sbin ──►    most real programs actually live here
+│   └── lib ────────►    shared libraries
+├── dev ────────────► DEVICE FILES (disks, terminals, /dev/null)
+├── proc ───────────► VIRTUAL — live kernel/process info, generated on the fly
+├── sys ────────────► VIRTUAL — structured kernel/device info
+├── boot ───────────► kernel image, initramfs, GRUB config
+└── mnt, media ─────► manually / removable-media mount points
+```
+
 | Path | Purpose |
 |---|---|
 | `/bin` | Essential user command binaries (`ls`, `cat`, `cp`). On modern distros often a symbolic link to `/usr/bin` (see Chapter 3). |
@@ -316,6 +337,25 @@ lrwxrwxrwx 1 telos telos 15 Aug 20 10:10 current_log -> /var/log/syslog
 ```
 Notice the type character is `l` (Chapter 3.1), and `ls -l` shows the target with `->`. Symlinks *can* cross filesystems and *can* point to directories, but if the target is deleted or moved, the symlink becomes "broken" (dangling) — it still exists as a file, but points nowhere.
 
+```
+  HARD LINK — two names, ONE inode, no concept of "original":
+
+    "original.txt" ──┐
+                       ├──►  inode #1234567  ──►  [ the actual data on disk ]
+    "hardlink.txt" ──┘        (owner, perms,
+                                size, timestamps)
+
+  SYMBOLIC LINK — a separate tiny file whose CONTENT is a path:
+
+    "current_log"  ──►  inode #9999999  ──►  [ content: "/var/log/syslog" ]
+                                                          │
+                                                          ▼
+                                              looked up FRESH each time,
+                                              from scratch, as a path —
+                                              breaks if that path stops
+                                              resolving
+```
+
 🔐 **SECURITY**: Symlinks are a classic vector for a class of attack called a **symlink attack** (or TOCTOU — "time of check to time of use" — race condition). A privileged process might check permissions on a path, then later act on that path — if an attacker swaps a regular file for a symlink to a sensitive file (like `/etc/passwd` or `/etc/shadow`, covered in Chapter 8) *between* the check and the use, the privileged process can be tricked into writing to the sensitive target. This is why many security-sensitive tools explicitly refuse to follow symlinks in certain contexts, and why `/tmp` (world-writable, Chapter 2) is a particularly dangerous place for this class of bug.
 
 ### 3.4 Core file/directory manipulation commands
@@ -412,6 +452,104 @@ $ ping -c1 8.8.8.8 || echo "No internet connectivity"
 
 📝 **EXERCISE 4**: Run `ls /nonexistent 2>error.log`; confirm your terminal shows nothing (stdout is empty and unredirected... actually stderr went to the file) — then `cat error.log` to see the error was captured. Then write a one-line pipeline that reads `/etc/passwd`, filters for lines containing `bash` (the shells of interactive users), and counts them.
 
+### 4.5 Visualizing a pipeline
+
+Before going further, make the mental model of Chapter 4.3 fully concrete. A pipeline is a straight line of data flowing left to right, one process's stdout wired directly into the next process's stdin:
+
+```
+┌──────────┐ stdout   stdin ┌──────────┐ stdout   stdin ┌──────────┐
+│   cat    │───────┬───────►│   grep   │───────┬───────►│   wc -l  │
+│ (reads   │       │        │ (filters │       │        │ (counts  │
+│  file)   │       │        │  lines)  │       │        │  lines)  │
+└──────────┘       │        └──────────┘       │        └──────────┘
+                    ▼                           ▼
+              (never touches                (never touches
+               disk — it's a               disk — it's a
+               kernel-buffered              kernel-buffered
+               in-memory pipe)              in-memory pipe)
+```
+
+Every box above is a **separate process** (Chapter 14.1), started by the shell **simultaneously**, all three running at once — `grep` doesn't wait for `cat` to fully finish before starting; the kernel streams data through as it becomes available, buffering only a small amount at a time. This is why `tail -f access.log | grep ERROR` shows matching lines *live*, as they're written, rather than only after the log file is closed.
+
+### 4.6 `xargs`: turning stdin into command arguments
+
+Here's a gap you'll hit constantly: many commands (`rm`, `cp`, `chmod`, `chown`) don't read filenames from **stdin** at all — they expect filenames as **command-line arguments**. So this intuitive-looking pipeline **does not do what it looks like it does**:
+
+```
+$ find . -name "*.tmp" | rm            # ✗ WRONG — rm ignores stdin entirely, does nothing useful
+```
+
+```
+        find's stdout                        rm's stdin
+     (a list of filenames,              (rm never reads this —
+      one per line)                      it wants ARGUMENTS,
+           │                              not piped text)
+           ▼                                    │
+    file1.tmp                                   │
+    file2.tmp          ──── piped into ────►   ✗  rm just sits there,
+    file3.tmp                                     nothing gets deleted
+```
+
+**`xargs`** is the adapter that closes this gap: it reads items from stdin and **appends them as arguments** to a command you specify.
+
+```
+$ find . -name "*.tmp" | xargs rm
+```
+```
+        find's stdout                       xargs converts each
+     (a list of filenames)                  stdin LINE into an
+           │                                ARGUMENT, then runs:
+           ▼                                        │
+    file1.tmp  ─┐                                   ▼
+    file2.tmp  ─┼──► xargs ───────────►  rm file1.tmp file2.tmp file3.tmp
+    file3.tmp  ─┘                        (one single rm invocation,
+                                           three real arguments)
+```
+
+Key flags:
+- `-I {}` — defines a placeholder so you can position each item anywhere in the command, not just at the end: `find . -name "*.log" | xargs -I{} mv {} {}.bak`
+- `-n N` — pass at most `N` items per invocation of the command (instead of cramming everything into one giant argument list, which can hit OS limits on very large result sets).
+- `-P N` — run up to `N` invocations **in parallel** — genuinely useful for speeding up bulk operations (e.g., hashing thousands of files).
+- `-0` (paired with `find -print0`) — the critical **safety** flag, explained next.
+
+⚠️ **DANGER — filenames with spaces or newlines**: `xargs` by default splits stdin on whitespace, which silently breaks on any filename containing a space (`my file.tmp` becomes two separate "arguments," `my` and `file.tmp`) — and in the worst case, a maliciously or accidentally named file can inject extra arguments into the command you're building. The fix is a matched pair of flags:
+```
+$ find . -name "*.tmp" -print0 | xargs -0 rm
+```
+`find -print0` separates results with a **null byte** (`\0`) instead of a newline — a byte that literally cannot appear inside a filename — and `xargs -0` tells `xargs` to split on that null byte instead of whitespace. **This pairing (`-print0` / `-0`) is the professional default any time filenames aren't 100% guaranteed to be simple.**
+
+🔐 **SECURITY**: `xargs` combined with `find` is one of the highest-leverage patterns in this entire book for bulk enumeration and cleanup: `find / -perm -4000 -type f 2>/dev/null | xargs -I{} ls -la {}` gets you a detailed listing of every SUID binary (Chapter 7.8) in one line; `find /var/log -name "*.log" -mtime +90 | xargs -I{} sha256sum {} > /tmp/log_hashes.txt` baselines hashes (Chapter 26.2) of old logs in a single pipeline.
+
+### 4.7 `tee`, process substitution, and command grouping
+
+**`tee`** takes its stdin and writes it to **both** a file **and** its own stdout simultaneously — named after a plumbing T-joint, splitting one stream into two:
+
+```
+                    ┌─────────────────► your terminal screen
+                    │                    (you can still watch it live)
+   stdin ──────► tee
+                    │
+                    └─────────────────► output.log
+                                         (also saved to disk)
+```
+```
+$ some_long_scan.sh | tee scan_output.log
+```
+Unlike plain `>` redirection (which sends output *only* to the file, none to the screen), `tee` gives you both — extremely useful for long-running commands (a network scan, a `tar` extraction) where you want to watch progress live *and* keep a permanent record. `tee -a` appends instead of overwriting, exactly like `>>` (Chapter 4.2).
+
+**Process substitution**, `<(command)`, is a Bash feature that lets you use a command's **output as if it were a filename** — useful when a tool expects a file argument but you only have a command whose output you want to feed it, without creating a temporary file by hand:
+```
+$ diff <(sort file1.txt) <(sort file2.txt)
+```
+Here, `<(sort file1.txt)` runs `sort file1.txt` and presents its output through a special, temporary file-like path (technically `/dev/fd/N` on Linux) — so `diff`, which expects two *file* arguments, can compare two *command outputs* directly, with no manual temp files.
+
+**Command grouping** with `{ ... ; }` (current shell) or `( ... )` (a **subshell** — a separate child shell process, Chapter 11.3's process-tree idea applied here) lets you treat several commands as one unit, especially useful for redirecting all of their combined output at once:
+```
+$ { echo "=== Scan started ==="; date; nmap -sV target; echo "=== Scan finished ==="; } > report.txt
+```
+The `{ }` form runs in your **current shell** (any variable it sets persists afterward); the `( )` form runs in a **subshell** (a fresh child process — anything it sets, like a `cd` or a variable, disappears once the subshell exits, leaving your current shell untouched). Use `( )` specifically when you want isolation — e.g., `(cd /tmp && rm -rf staging/*)` changes directory *only inside that subshell*, guaranteeing your own shell's working directory is unaffected even if something inside goes wrong.
+
+📝 **EXERCISE 4a**: Build one pipeline that (1) finds every `.log` file under `/var/log` modified in the last 7 days, (2) safely passes them through `xargs` (using the `-print0`/`-0` pairing) to `wc -l` each one, and (3) uses `tee` so the results are both shown on screen and saved to `~/log_line_counts.txt`.
 ---
 ## Chapter 5: Viewing and Editing Files
 
@@ -446,6 +584,327 @@ Why does `vim` matter enough to learn despite `nano` being easier? Because `vi`/
 
 📝 **EXERCISE 5**: Open a test file with `vim`, press `i`, type a line of text, press `Esc`, type `:wq` and Enter to save and quit. Reopen it, press `Esc` then `:q!` to practice exiting *without* saving after making a change.
 
+### 5.3 Vim's mental model: modes as a state machine
+
+Everything confusing about vim at first resolves once you stop thinking of it as "a text editor with weird shortcuts" and start thinking of it as a **state machine**: at any moment you are in exactly one **mode**, and the *same key* does something completely different depending which mode you're in. `d` in Normal mode starts a delete operation; `d` in Insert mode just types the letter "d." This is the single idea underneath everything else in this section.
+
+```
+                          Esc
+        ┌───────────────────────────────────┐
+        │                                    │
+        ▼                                    │
+  ┌─────────────┐    i, a, o, O, ...    ┌─────────────┐
+  │             │ ─────────────────────►│             │
+  │   NORMAL    │                       │   INSERT    │
+  │   (default; │◄───────────────────── │  (typing    │
+  │   commands) │          Esc          │   literal   │
+  │             │                       │   text)     │
+  └─────────────┘                       └─────────────┘
+     │      ▲
+ v,V,^V│    │ Esc                 :              ┌─────────────┐
+     ▼      │                ┌─────────────────► │  COMMAND-   │
+  ┌─────────────┐            │                    │  LINE       │
+  │   VISUAL    │            │                    │  (:w :q :s  │
+  │ (selecting  │            │                    │   etc.)     │
+  │  text)      │────────────┘                    └─────────────┘
+  └─────────────┘        (after acting on
+                           a selection)
+```
+
+Four modes matter for day-to-day use:
+
+| Mode | What keystrokes do | How you enter it | How you leave it |
+|---|---|---|---|
+| **Normal** | Each key (or short key sequence) is a **command**: move, delete, copy, etc. This is where you spend most of your time and where vim starts. | Default on open; `Esc` from anywhere | — |
+| **Insert** | Keys are typed as literal text, like any ordinary editor. | `i`, `a`, `o`, `O`, `c`+motion (5.5), etc., from Normal | `Esc` |
+| **Visual** | Movement keys **extend a selection** instead of just moving the cursor; then an operator acts on the whole selection. | `v` (character), `V` (line), `Ctrl+v` (block), from Normal | `Esc`, or an operator applied |
+| **Command-line** | Typing after `:` runs an **Ex command** — save, quit, search-and-replace, settings. | `:` (or `/`, `?` for search) from Normal | `Enter` (runs it) or `Esc` (cancels) |
+
+**The one command that always gets you out of trouble**: `Esc` then `:q!` then `Enter` — discard any changes and quit, regardless of what mode or mess you're currently in.
+
+### 5.4 Movement (motions) — moving without ever touching arrow keys
+
+The reason vim is fast once learned is that your hands never leave the "home row" — `h`/`j`/`k`/`l` replace the arrow keys, positioned exactly where your fingers already rest:
+
+```
+              ↑
+        h  ◄  j/k  ►  l
+     (left) (down/up) (right)
+
+        ┌───┬───┬───┬───┐
+        │ h │ j │ k │ l │   ← physically adjacent on a QWERTY keyboard,
+        └───┴───┴───┴───┘     directly under your right hand's resting fingers
+         ◄   ▼   ▲   ►
+```
+
+Beyond single characters, vim gives you **motions** that jump by meaningful units of text — and every motion below can be prefixed with a **count** to repeat it (`5j` = down 5 lines, `3w` = forward 3 words):
+
+**Word motions:**
+```
+The quick-brown fox jumps
+ w──►      w──►    w──►      (w = start of NEXT word; punctuation counts as its own word)
+      e──►     e──►    e──► (e = end of current/next word)
+ W──────►      W──►    W──►  (W = next WORD — whitespace-delimited only, ignores punctuation)
+```
+- `w` — jump forward to the start of the next word (stops at punctuation as its own "word").
+- `b` — jump backward to the start of the previous word.
+- `e` — jump forward to the end of the current/next word.
+- `W`/`B`/`E` — same, but treat punctuation as part of the word (only whitespace separates "WORDS") — useful for jumping across `my-file_name.txt` in one hop instead of stopping at every `-` and `.`.
+
+**Line motions:**
+```
+    0         ^                                              $
+    │         │                                               │
+    ▼         ▼                                               ▼
+    ····text starts here, rest of the line continues on...
+    ▲                                                          ▲
+  column 0                                              end of line
+ (true start,               ^ = first NON-BLANK           (last char)
+  incl. leading spaces)       character
+```
+- `0` — start of line (column 0, literally, including leading whitespace).
+- `^` — first non-blank character of the line (where the actual content starts — usually what you want).
+- `$` — end of line.
+
+**Vertical/file motions:**
+- `gg` — jump to the very first line of the file.
+- `G` — jump to the very last line of the file.
+- `:N` or `NG` — jump to line number `N` (e.g., `:42` or `42G` jumps to line 42 — genuinely useful when a compiler error or `grep -n` (Chapter 6.1) points you at an exact line).
+- `Ctrl+d` / `Ctrl+u` — scroll half a screen down/up.
+- `{` / `}` — jump backward/forward by a whole **paragraph** (blank-line-separated block).
+
+**Search as movement** — this is a critical idea: in vim, **searching moves the cursor**, and once there, you can immediately combine it with an editing operator (5.5):
+- `/pattern` then `Enter` — search forward for `pattern` (vim's search uses regex, so everything from Chapter 6.1's grep patterns largely transfers directly); `n` repeats the search forward, `N` repeats it backward.
+- `?pattern` — search backward.
+- `*` — search forward for the **word currently under the cursor**, instantly — one of the most-used vim shortcuts in practice, since you almost never want to type out a word you're already looking at.
+- `f x` / `t x` — jump forward on the **current line** to the next literal character `x` (`f` lands ON it, `t` lands just BEFORE it); `F`/`T` do the same backward. `;` repeats the last `f`/`t`, `,` reverses it.
+- `%` — jump to the matching bracket/parenthesis/brace — extremely useful for navigating code and config files.
+
+### 5.5 Editing: the operator + motion grammar (this is the actual key to vim)
+
+Here is the single idea that turns vim from "a list of shortcuts to memorize" into something you can *derive on the fly*: normal-mode editing follows a **grammar**, exactly like a sentence — **operator + motion = action**. Once you know a handful of operators and a handful of motions (which you already have, from 5.4), you can combine *any* operator with *any* motion and it does exactly what you'd expect, without memorizing the combination as a separate command.
+
+```
+   OPERATOR          +          MOTION          =           RESULT
+  ┌─────────┐                 ┌─────────┐               ┌──────────────────┐
+  │    d    │  (delete)       │    w    │  (word)       │  dw = delete to   │
+  │    c    │  (change)   +   │    $    │  (end of line)│      next word    │
+  │    y    │  (yank/copy)    │    j    │  (down a line)│                   │
+  └─────────┘                 └─────────┘               └──────────────────┘
+
+        Examples, read as "OPERATOR the text covered by MOTION":
+
+        d  w    →  delete   [to start of next word]
+        d  $    →  delete   [to end of line]
+        c  i"   →  change   [inside the quotes]
+        y  y    →  yank     [the whole line]  (operator doubled = "whole line")
+        d  d    →  delete   [the whole line]
+        >  }    →  indent   [to end of paragraph]
+```
+
+The three operators you'll use constantly:
+- **`d`** (delete) — deletes the text covered by the motion, and **also copies it** to the unnamed register (so a delete doubles as a cut, ready to paste — see 5.7).
+- **`c`** (change) — deletes the text covered by the motion **and drops you into Insert mode** immediately after, ready to type the replacement. Think of `c` as "delete, then let me type."
+- **`y`** (yank) — copies the text covered by the motion, without deleting anything.
+
+Doubling any operator (`dd`, `cc`, `yy`) is shorthand for "apply this operator to the **whole current line**."
+
+A count works on either side and multiplies: `3dw` (delete 3 words) and `d3w` (same thing) both work; `2dd` deletes 2 lines.
+
+**Beyond `d`/`c`/`y`, the standalone single-key edits** (no motion needed — they act immediately):
+- `x` — delete the single character under the cursor (shorthand for `dl`).
+- `X` — delete the character before the cursor.
+- `r` then a character — replace just the character under the cursor with the one you type next, staying in Normal mode.
+- `R` — enter Replace mode: typing overwrites existing characters instead of inserting, until `Esc`.
+- `J` — join the current line with the next one (removing the newline between them, inserting a space).
+- `~` — toggle the case of the character under the cursor.
+- **`u`** — undo the last change; **`Ctrl+r`** — redo. Vim's undo history is deep (many steps) and, unlike some editors, undo itself is undoable via redo — you can move freely back and forth.
+- **`.`** — **repeat the last change**. This is disproportionately powerful: make one edit (say, `cw` to change a word), move somewhere else, press `.`, and the exact same edit happens again at the new cursor position — a huge fraction of real vim speed comes from combining a precise motion, one edit, and repeated `.` presses instead of retyping the same edit repeatedly.
+
+### 5.6 Text objects: editing by *structure*, not just position
+
+**Text objects** extend the operator+motion grammar with units that understand the *structure* of what's around your cursor — a word, a quoted string, a set of parentheses — regardless of exactly where inside that structure your cursor currently sits. They always take the form `i` (inner — the contents only) or `a` (a/around — the contents **plus** the surrounding delimiters), followed by a structure letter:
+
+```
+        function(  "hello world"  ,  42  )
+                    ▲
+              cursor is HERE, anywhere inside the quotes
+
+    ci"  →  changes:     function(  ""  ,  42  )     ← quotes KEPT, contents replaced
+                                     ▲ cursor now here in insert mode
+
+    ca"  →  changes:     function(  ,  42  )         ← quotes REMOVED along with contents
+```
+
+| Text object | Meaning |
+|---|---|
+| `iw` / `aw` | inner word / a word (aw includes trailing whitespace) |
+| `i"` / `a"` | inside double quotes / including the quotes (same idea for `i'`/`a'`, `` i` ``/`` a` ``) |
+| `i(` `ib` / `a(` `ab` | inside parentheses / including the parens (also `i)`, both work identically) |
+| `i{` `iB` / `a{` `aB` | inside curly braces / including the braces |
+| `i[` / `a[` | inside square brackets / including the brackets |
+| `ip` / `ap` | inner paragraph / a paragraph (including trailing blank line) |
+| `it` / `at` | inside an HTML/XML tag / including the tags — e.g. useful editing config XML |
+
+The reason this matters so much for real editing speed: **your cursor does not need to be at the boundary of anything.** If your cursor is anywhere inside a quoted string, anywhere inside a function call's parentheses, `ci"` or `di(` does the right thing without you first navigating to an exact character — this is precise, structural editing, not character-counting.
+
+### 5.7 Visual mode: select first, then act
+
+Visual mode flips the grammar around: instead of "operator then motion," you **select** a region first (using the exact same motions from 5.4, now extending a highlighted selection instead of just moving), then apply an operator to whatever's selected.
+
+```
+  NORMAL mode grammar:   [operator] + [motion]           →  dw
+  VISUAL mode grammar:   [enter visual] + [motion(s) to select] + [operator]  →  v  e  d
+```
+
+Three flavors, entered from Normal mode:
+- **`v`** — **characterwise** visual: selection grows character by character as you move.
+- **`V`** — **linewise** visual: selection grows whole line by whole line — ideal for "delete/copy/indent these 5 lines."
+- **`Ctrl+v`** — **blockwise (column) visual**: selection is a rectangular block, independent per line — this is the one most editors *cannot* do at all, and it's genuinely powerful:
+
+```
+  Deleting a common prefix from every line (e.g., stripping "    " indentation,
+  or a log-line timestamp) with a column-block selection:
+
+  [2024-08-20] ERROR: connection refused         [2024-08-20] ─┐
+  [2024-08-20] ERROR: timeout                     [2024-08-20]  ├─ Ctrl+v, move
+  [2024-08-20] WARN:  retry attempt                [2024-08-20] ─┘  down + right
+                                                                     to select the
+       Ctrl+v, select the block, then  d                            BLOCK, then
+       deletes that exact rectangle from EVERY                      one `d` removes
+       selected line simultaneously:                                it from all lines
+                                                                      at once
+  ERROR: connection refused
+  ERROR: timeout
+  WARN:  retry attempt
+```
+
+Once a selection is active, most operators from 5.5 apply directly to it: `d` deletes the selection, `y` yanks it, `c` changes it, `>`/`<` indent/outdent it, `gu`/`gU` lowercase/uppercase it. In **block** visual specifically, `I` (insert) or `A` (append) lets you type text that's inserted at the same column on **every selected line simultaneously** — e.g., commenting out a block of config lines by block-selecting the first column and pressing `I#Esc`.
+
+### 5.8 Search and replace, and the global command
+
+Vim's `:s` (substitute) command is `sed`-like, and once you've internalized it you can do precise, previewable, multi-line edits vastly faster than hand-editing:
+
+```
+:s/old/new/        →  replace the FIRST match on the CURRENT line only
+:s/old/new/g        →  replace ALL matches on the current line   (g = global on this line)
+:%s/old/new/g         →  replace ALL matches in the WHOLE FILE   (% = every line)
+:%s/old/new/gc          →  same, but ASK for confirmation before each replacement (c = confirm)
+:5,12s/old/new/g          →  replace only within LINES 5 through 12
+:%s/\d\+/[REDACTED]/g       →  regex on the LEFT side works too (here: replace every run
+                                of digits with the literal text [REDACTED] — genuinely
+                                useful for sanitizing a log file before sharing it)
+```
+```
+                  :  %   s   /  old  /  new  /  g  c
+                  │  │   │   │   │    │   │   │  │
+                  │  │   │   │   │    │   │   │  └─ flag: confirm each one
+                  │  │   │   │   │    │   │   └──── flag: all matches, not just first
+                  │  │   │   │   │    │   └──────── replacement text
+                  │  │   │   │   │    └──────────── (delimiter — can be any character,
+                  │  │   │   │   │                    e.g. use : instead of / when your
+                  │  │   │   │   │                    pattern itself contains slashes,
+                  │  │   │   │   │                    like a file path)
+                  │  │   │   │   └───────────────── pattern to find
+                  │  │   │   └───────────────────── (delimiter)
+                  │  │   └───────────────────────── substitute command
+                  │  └───────────────────────────── range: EVERY line
+                  └──────────────────────────────── enter command-line mode
+```
+
+The **global command**, `:g`, is a different, even more general tool: it runs **any** Ex command against every line matching a pattern:
+```
+:g/DEBUG/d              # delete every line containing "DEBUG" — instant log noise cleanup
+:g/^$/d                  # delete every BLANK line in the file
+:g/ERROR/normal A [!]     # append " [!]" to the end of every line containing "ERROR"
+```
+🔐 **SECURITY**: `:g/pattern/d` run against a large config or log file, opened directly over an SSH session (Chapter 21), is a genuinely common, fast way to strip noise or redact sensitive lines before copying a file's contents elsewhere — no separate `sed` invocation needed, done entirely inside the editor you already have open.
+
+### 5.9 Registers, marks, and macros
+
+**Registers** are vim's version of clipboards — but there are many of them, not just one. Every `d`, `c`, and `y` from 5.5 writes to the **unnamed register** by default (accessed with a bare `p`/`P`), but you can direct any yank/delete into a **named register** (`a` through `z`) by prefixing with `"letter`:
+```
+"ayy      →  yank the current line into register a  (instead of the unnamed default)
+"ap        →  paste FROM register a
+"Ayy         →  UPPERCASE letter APPENDS to register a instead of overwriting it
+```
+This lets you hold several different pieces of copied text simultaneously — impossible with a single-clipboard editor.
+
+**Marks** let you bookmark a position and jump back to it instantly:
+```
+ma      →  set mark "a" at the current cursor position
+`a       →  jump back to exactly that position (backtick + letter)
+'a        →  jump back to the START OF THE LINE that mark is on (apostrophe + letter — less precise, often what you want)
+``          →  jump back to where you were BEFORE your last jump (two backticks — a "toggle back" shortcut)
+```
+
+**Macros** record a sequence of keystrokes and let you replay it — this is where vim genuinely outperforms almost every other editor for **repetitive, structured edits**, which is exactly the kind of editing security work involves constantly (cleaning up exported log data, reformatting a list of IOCs, normalizing a config file line by line):
+
+```
+  RECORD:  q  a   [... any normal-mode keystrokes/edits ...]   q
+           │  │                                                 │
+           │  └─ into register "a"                              └─ stop recording
+           └──── start recording a macro
+
+  PLAY:    @a          →  replay the macro stored in register a, once
+           @@           →  replay the LAST-PLAYED macro again (repeat without retyping @a)
+           10@a           →  replay the macro 10 times in a row
+```
+Worked example — you have a file with one IP address per line and need to turn each into a `ufw deny from <ip>` firewall command (Chapter 22.2):
+```
+203.0.113.5             qa  I ufw deny from <Esc> A <Esc> j q     10@a
+198.51.100.20     ──►   (record: go to start of line, insert       (replay 9 more
+203.0.113.44               "ufw deny from ", go to end of          times — now
+...                         line, move down a line, stop)          every line is
+                                                                     transformed)
+```
+becomes
+```
+ufw deny from 203.0.113.5
+ufw deny from 198.51.100.20
+ufw deny from 203.0.113.44
+...
+```
+🔐 **SECURITY**: This exact pattern — record one transformation, replay it across every remaining line with a count — is a genuinely common technique for turning a raw list of indicators (IPs, hashes, domains) pulled from a log-analysis pipeline (Chapter 6) into ready-to-use firewall rules, `grep` patterns, or YARA/Sigma-style entries, entirely inside the editor, without writing a separate script for a one-off transformation.
+
+### 5.10 Buffers, windows, and multiple files
+
+Open several files at once: `vim file1.txt file2.txt file3.txt`. Each open file is a **buffer**; navigate between them with `:bn` (next buffer), `:bp` (previous), `:b2` (jump to buffer 2), `:ls` (list all open buffers).
+
+**Splits** let you see multiple buffers on screen simultaneously:
+```
+  :split (or :sp)          :vsplit (or :vsp)
+  ┌─────────────────┐      ┌─────────┬─────────┐
+  │   buffer A       │      │         │         │
+  ├─────────────────┤      │ buffer  │ buffer  │
+  │   buffer B       │      │   A     │   B     │
+  └─────────────────┘      │         │         │
+   (horizontal split)      └─────────┴─────────┘
+                             (vertical split)
+```
+Move between split windows with `Ctrl+w` followed by a direction (`h`/`j`/`k`/`l`), or `Ctrl+w` `Ctrl+w` to cycle through them. A common real workflow: split-open a config file and its corresponding log file side by side (`:vsp /var/log/nginx/error.log`) to correlate a change with its effect without leaving the editor.
+
+### 5.11 Configuration, and the trick every sysadmin eventually needs
+
+Vim reads `~/.vimrc` on startup for personal settings. A minimal, genuinely useful starting config:
+```vim
+set number          " show line numbers (matches what grep -n / error messages report)
+set relativenumber   " show line numbers RELATIVE to the cursor -- makes counts like 5dd trivial to aim
+syntax on              " syntax highlighting
+set hlsearch            " highlight all matches of the current search
+set ignorecase           " case-insensitive search...
+set smartcase              " ...unless the search pattern itself contains an uppercase letter
+```
+
+**The single most useful "I forgot something" trick**: you open a file, make edits, then discover you needed `sudo` to save it — and you don't want to lose your changes by quitting. Rather than re-opening the whole file with `sudo vim`, from inside vim run:
+```
+:w !sudo tee % > /dev/null
+```
+This writes (`:w`) your buffer's content, piped (`!`) through a shell command instead of directly to the file: `sudo tee %` (where `%` is vim's shorthand for "the current file's path," and `tee`, from 4.7, writes stdin both to that path *and* to stdout, which is discarded here via `> /dev/null` since you don't need to see it echoed back) — using `sudo` on `tee` instead of on `vim` itself, which is exactly what lets an already-open, already-edited buffer be saved with elevated privilege without losing any work.
+
+**Why vim specifically, one more time**: recall from 5.2 that `vi`/`vim` ships on essentially every Unix-like system by default — and note that `visudo` (Chapter 9.3) and `crontab -e` (Chapter 14.6) both open your `$EDITOR`, which defaults to `vi`/`vim` on most systems. Everything in this section — modes, motions, operators, text objects, `:%s`, macros — is therefore not optional trivia for a Linux security professional; it's the editor you will be handed, with no alternative, at some of the most privileged, highest-stakes editing moments you'll encounter (editing `/etc/sudoers`, a live firewall script, a crontab under time pressure during an incident).
+
+📝 **EXERCISE 5a**: Create a file with 10 lines, each containing a fake IP address (one per line, anything like `10.0.0.` + a number). Using only what this section taught: (1) use `V` + `j` a few times + `d` to delete a block of 3 lines; (2) undo that with `u`; (3) use `:%s/10\.0\.0\./192.168.1./g` to rewrite every line's prefix; (4) record a macro that prepends `ufw deny from ` to one line and replay it across the rest with a count; (5) finally, use `dd` on the first line, then `p` to paste it back one line lower, confirming you understand exactly what `d`/`p`/registers did.
 ---
 
 ## Chapter 6: Searching — grep, find, locate
@@ -538,6 +997,154 @@ $ locate -i readme     # case-insensitive
 
 📝 **EXERCISE 6**: Find every file under `/etc` modified in the last 7 days with `find /etc -mtime -7`. Then find every SUID-bit file on the system with `find / -perm -4000 -type f 2>/dev/null` and save the output to a file — you'll revisit this exact list meaningfully once Chapter 25 explains what SUID enables.
 
+### 6.4 Regular expressions, visualized
+
+Chapter 6.1 introduced `grep`'s basic metacharacters. Before going further, make the core idea fully concrete with a picture: a regex is a **pattern that walks alongside the text**, character by character, and either matches or doesn't at each position.
+
+```
+  Pattern:   ^Failed password for (invalid user )?(\w+) from ([\d.]+)
+
+  Text:      Failed password for invalid user admin from 203.0.113.5
+
+  ^Failed password for (invalid user )?     (\w+)    from    ([\d.]+)
+  │└──────────┬───────┘└──────┬──────┘      └─┬─┘            └──┬───┘
+  │      literal text    optional group      captures         captures
+  │      (must match       (may or may       the username     the IP address
+  │      exactly)          not be present)
+  │
+  anchor: must match
+  at the START of the line
+
+  Match found. Two CAPTURE GROUPS extracted:
+     group 1 (\w+)     = "admin"
+     group 2 ([\d.]+)  = "203.0.113.5"
+```
+
+This is the mental model for everything below: a regex engine tries to align the pattern against the text, character class by character class, and reports where (and, with groups, *what*) matched.
+
+### 6.5 The full metacharacter toolkit
+
+Chapter 6.1 covered `.`, `*`, `^`, `$`, and basic `[ ]` classes. Here is the complete picture, split into **Basic Regular Expressions (BRE)** — `grep`'s default — and **Extended Regular Expressions (ERE)** — enabled with `grep -E` (equivalently, the `egrep` command, though `-E` is preferred today since `egrep` is a deprecated legacy alias):
+
+| Symbol | Meaning | BRE (default `grep`) | ERE (`grep -E`) |
+|---|---|---|---|
+| `.` | any single character | ✓ | ✓ |
+| `*` | zero or more of the preceding atom | ✓ | ✓ |
+| `^` `$` | anchor to start / end of line | ✓ | ✓ |
+| `[abc]` `[^abc]` | one char from the set / NOT from the set | ✓ | ✓ |
+| `[a-z]` `[0-9]` | character range | ✓ | ✓ |
+| `[[:alpha:]]` `[[:digit:]]` `[[:space:]]` | POSIX named classes (locale-safe alternatives to `a-z`/`0-9`) | ✓ | ✓ |
+| `+` | one or more | needs `\+` | `+` |
+| `?` | zero or one (optional) | needs `\?` | `?` |
+| `{n,m}` | between n and m repetitions | needs `\{n,m\}` | `{n,m}` |
+| `\|` | alternation ("or") | needs `\|` | `\|` |
+| `( )` | grouping (for `\|`, for repetition, for backreferences) | needs `\(` `\)` | `(` `)` |
+| `\1` `\2` | backreference to a previously captured group | ✓ | ✓ |
+| `\b` | word boundary | GNU grep extension, both modes | GNU grep extension, both modes |
+
+The practical takeaway: **in plain `grep`, `+`, `?`, `{}`, `|`, and `()` all need a backslash in front of them to mean anything special** (otherwise they're literal characters) — this trips up almost everyone at first. `grep -E` removes that requirement, matching the more familiar syntax most other tools (and this book's earlier examples) use. **Default to `grep -E` unless you have a specific reason not to** — it's less error-prone and it's what you'll reach for in nearly every real investigation.
+
+```
+        BRE (default)              ERE (-E)
+        grep 'a\+b'         ≡      grep -E 'a+b'
+        grep 'a\|b'         ≡      grep -E 'a|b'
+        grep '\(ab\)\{2\}'  ≡      grep -E '(ab){2}'
+```
+
+**Quantifiers, visualized** — the difference between `*`, `+`, `?`, and `{n,m}`:
+```
+  pattern:  colou?r        matches:  color, colour                (? = 0 or 1)
+  pattern:  go+gle          matches:  gogle, google, gooogle...     (+ = 1 or more)
+  pattern:  ca*t             matches:  ct, cat, caat, caaat...       (* = 0 or more)
+  pattern:  \d{3,5}            matches:  any run of 3 TO 5 digits    ({n,m} = a RANGE of counts)
+```
+
+**Backreferences** — matching text that repeats *itself*, not a fixed pattern:
+```
+  pattern:  (\w+) \1
+
+  text:  "the the cat sat"
+          └┬┘ └┬┘
+        group1 backreference \1 —
+        must match the SAME TEXT
+        group 1 just captured
+
+  Matches "the the" (a duplicated word) — genuinely useful for catching
+  copy-paste errors or, in log analysis, repeated identical tokens.
+```
+
+### 6.6 Anchors and boundaries, visualized
+
+```
+   ^pattern          matches only at the very START of a line
+   pattern$           matches only at the very END of a line
+   ^pattern$            matches a line that is EXACTLY "pattern" and nothing else
+   \bword\b               matches "word" as a WHOLE WORD only (not inside a longer word)
+
+        "password" vs "\bpassword\b" against the text "mypassword123":
+
+        "password"      →  MATCHES (found inside "mypassword123")
+                              my█████████123
+                                └───┬───┘
+                                 matched, even though
+                                 embedded in a longer word
+
+        "\bpassword\b"  →  NO MATCH (not a standalone word here —
+                              no word boundary immediately before "password")
+```
+`grep -w` is the equivalent of wrapping your whole pattern in `\b...\b` automatically — reach for `-w` when you want to match a whole word/token, not a substring (e.g., searching for the user `bin` in a log without also matching `bind`, `binary`, `combine`).
+
+### 6.7 `grep` power flags, and full worked pipelines
+
+Building on Chapter 6.1's flag list, here are the ones that turn `grep` into a serious investigative tool:
+
+| Flag | Purpose |
+|---|---|
+| `-P` | Perl-compatible regex (PCRE) — adds lookaheads `(?=...)`, lookbehinds `(?<=...)`, and non-greedy `*?` that BRE/ERE don't support. Not available on every `grep` build, but common on Linux. |
+| `-o` | print **only the matched text**, not the whole line — essential for extraction pipelines. |
+| `-m N` | stop after `N` matches per file — useful on huge files when you just need to confirm a pattern exists. |
+| `-f patternfile` | read patterns from a file, one per line — for matching against a long list of known-bad IPs/hashes/domains at once. |
+| `--include="*.php"` / `--exclude="*.min.js"` | when combined with `-r`, restrict recursive search to (or exclude) specific filename patterns. |
+| `--exclude-dir=node_modules` | skip entire directory trees during a recursive search. |
+| `-z` | treat input as NUL-separated records instead of newline-separated — pairs with `find -print0` (Chapter 4.6) the same way `xargs -0` does. |
+
+**Extraction pipeline, fully visualized** — the "who's attacking me" pattern from Chapter 4.3, now shown as data transforming at each stage:
+
+```
+  /var/log/auth.log                                                    (raw log file)
+        │
+        ▼  grep "Failed password"
+  Failed password for invalid user admin from 203.0.113.5 port 51000
+  Failed password for root from 203.0.113.5 port 51001
+  Failed password for invalid user test from 198.51.100.20 port 44210    (filtered lines)
+        │
+        ▼  grep -oE "[0-9]{1,3}(\.[0-9]{1,3}){3}"
+  203.0.113.5
+  203.0.113.5
+  198.51.100.20                                                          (IPs ONLY, extracted)
+        │
+        ▼  sort
+  198.51.100.20
+  203.0.113.5
+  203.0.113.5                                                            (grouped together,
+        │                                                                 duplicates now adjacent)
+        ▼  uniq -c
+     1 198.51.100.20
+     2 203.0.113.5                                                       (counted per unique IP)
+        │
+        ▼  sort -rn
+     2 203.0.113.5                                                       (busiest attacker FIRST —
+     1 198.51.100.20                                                      ready for triage/Fail2Ban)
+```
+As one line: `grep "Failed password" /var/log/auth.log | grep -oE "[0-9]{1,3}(\.[0-9]{1,3}){3}" | sort | uniq -c | sort -rn`. `uniq` (which only merges **adjacent** duplicate lines — this is precisely *why* `sort` must run first) and `sort -rn` (`-r` reverse, `-n` numeric — so `10` correctly sorts above `9`, unlike a plain alphabetic sort) are the two small tools that make this pipeline work; you'll see them again constantly.
+
+**Combining `grep` with `xargs`** (Chapter 4.6), a real dual-stage investigation:
+```
+$ grep -rl "eval(" /var/www --include="*.php" | xargs -I{} ls -la {}
+```
+Stage 1 (`grep -rl`) finds *which files* contain a suspicious pattern (`-l` = filenames only, from Chapter 6.1); stage 2 (`xargs`) takes that list of filenames and runs a **second** command against each one — here, getting detailed metadata (owner, permissions, timestamp — Chapters 7 and 26) on every flagged file in one pipeline, without manually copy-pasting filenames between commands.
+
+📝 **EXERCISE 6a**: Using only `grep -E` (extended mode), write a single pattern that matches a line containing either an IPv4 address **or** the literal word `unauthorized`, case-insensitively. Then take the SUID-binary list you saved in Exercise 6, and use `grep -v` to produce a second list showing only the binaries that are **not** `/usr/bin/passwd` or `/usr/bin/sudo` (i.e., filter out the two well-known, expected entries so only unusual ones remain) — this is precisely the kind of noise-reduction step a real SUID audit (Chapter 25.2) starts with.
 ---
 ## Chapter 7: Permissions and Ownership
 
@@ -631,6 +1238,19 @@ An octal `chmod` command gives three digits, one per triplet (owner, group, othe
 $ chmod 754 test.sh
 ```
 This sets: owner = 7 (`rwx`), group = 5 (`r-x`), other = 4 (`r--`) — reconstructing exactly the `-rwxr-xr--` string from section 7.3. This is precisely the worked example this book promised you: `chmod 754 test.sh` produces `rwx | r-x | r--`.
+
+```
+        chmod   7    5    4
+                │    │    │
+                │    │    └──  OTHER   = r-- = 4+0+0
+                │    └───────  GROUP   = r-x = 4+0+1
+                └────────────  OWNER   = rwx = 4+2+1
+
+           r        w        x
+        ┌─────┐  ┌─────┐  ┌─────┐
+        │  4  │  │  2  │  │  1  │   ← add whichever of these you want,
+        └─────┘  └─────┘  └─────┘     per triplet — max per triplet is 7 (rwx)
+```
 
 **Symbolic notation** uses letters and is better when you want to change *only part* of the permissions without recalculating the whole octal value:
 
@@ -1124,6 +1744,27 @@ You now understand the kernel/user-space boundary (Chapter 1), the filesystem (C
 
 When a machine powers on, there is, initially, no operating system loaded anywhere in memory — only firmware (below) running directly from a chip on the motherboard. Getting from that bare state to a fully running Linux system with users able to log in requires a strict, ordered sequence of handoffs, each stage loading and transferring control to the next, more capable stage. Understanding this sequence matters for two very practical reasons: **troubleshooting** (a huge fraction of "the system won't start" problems are traceable to one specific stage failing, and knowing the sequence tells you where to look), and **security** (boot-time is a uniquely privileged moment — before the kernel, before permissions, before any of Chapter 7–9's access controls are even active — making it a high-value target for both physical-access attacks and deep persistence mechanisms).
 
+```
+  POWER ON
+     │
+     ▼
+  ┌─────────────┐   loads & runs   ┌─────────────┐   loads kernel   ┌─────────────┐
+  │  FIRMWARE   │ ───────────────► │  BOOTLOADER │ ───────────────► │   KERNEL    │
+  │ BIOS / UEFI │                  │    (GRUB)   │   + initramfs    │  + initramfs│
+  └─────────────┘                  └─────────────┘                  └─────────────┘
+   (13.2)                           (13.3)                             │
+   no OS loaded yet                 shows boot menu,                   ▼ mounts REAL
+                                     reads /boot/grub/                    root filesystem
+                                     grub.cfg                          │  (13.4)
+                                                                        ▼
+                                                                ┌─────────────┐
+                                                                │  starts PID │
+                                                                │ 1 = systemd │
+                                                                └─────────────┘
+                                                                 (13.5) → Chapter 14
+                                                                 takes over from here
+```
+
 ### 13.2 Stage 1: Firmware — BIOS and UEFI
 
 The very first code that runs is **firmware** stored on a chip on the motherboard itself, independent of any disk. Two firmware standards exist:
@@ -1191,6 +1832,24 @@ A **process** is a running instance of a program: its own private memory space, 
 Processes exist in a **tree**: every process (except the very first) has a **parent process**, identified by its **PPID (Parent Process ID)** — the process that created it. When your shell runs a command, the shell (Bash) is the parent, and the new command runs as its **child**. The very first process started at boot, conventionally PID 1 (historically `init`, on modern distros almost always `systemd` — see 14.3), is the ancestor of every other process on the system, directly or indirectly.
 
 Processes are created via the `fork()` syscall (Chapter 1.2) — a process duplicates itself, and the duplicate ("child") typically then calls `exec()` to replace its own memory with a different program's code. This fork-then-exec pattern is *how* your shell launches every command you type.
+
+```
+                          PID 1: systemd
+                          (started directly by the kernel, Chapter 13.5)
+                                   │
+              ┌────────────────────┼────────────────────┐
+              ▼                    ▼                     ▼
+        sshd (daemon)         nginx (daemon)        login shell (bash)
+              │                                            │
+              ▼                                       ┌────┴────┐
+        sshd: telos@pts/0                              ▼         ▼
+        (a session, forked                          vim file   grep -r "x" .
+         per connection)                        (child of      (child of
+                                                  your shell)    your shell)
+
+   Every process except PID 1 has exactly one PARENT (PPID) — trace any
+   process up this tree far enough and you always reach systemd.
+```
 
 ### 14.2 Inspecting processes: `ps`, `htop`, and process states
 
@@ -1477,6 +2136,36 @@ Example `ip addr show` output, annotated:
 `eth0` is the interface name; `UP` in the flags means it's administratively enabled; `link/ether` shows the MAC address; `inet 192.168.1.10/24` shows the assigned IPv4 address and its CIDR prefix (18.1).
 
 ### 18.4 Ports, sockets, TCP, and UDP
+
+```
+   ONE MACHINE, ONE IP ADDRESS (192.168.1.10) — MANY SERVICES, MANY PORTS:
+
+   192.168.1.10
+        │
+        ├── :22  ──► sshd     (SSH server)
+        ├── :80  ──► nginx    (HTTP web server)
+        ├── :443 ──► nginx    (HTTPS web server)
+        └── :3306──► mysqld   (database — often bound to 127.0.0.1 ONLY, Ch.19.4)
+
+   A SOCKET = one specific conversation, identified by FOUR things at once:
+   (source IP, source port, destination IP, destination port) + protocol
+
+   TCP THREE-WAY HANDSHAKE (connection-oriented, reliable):
+
+       client                          server
+         │──────────── SYN ───────────►│     "I'd like to connect"
+         │◄────────── SYN-ACK ─────────│     "OK, and I'd like to too"
+         │──────────── ACK ────────────►│     "Confirmed — connection open"
+         │                              │
+         │◄══════ data flows, each packet acknowledged ══════►│
+
+   UDP (connectionless, no handshake — just fires and hopes):
+
+       client                          server
+         │──────────── DATA ───────────►│     (no reply required, no retry
+         │                              │      if lost — the application,
+         │                              │      not UDP, handles that)
+```
 
 An IP address identifies a *machine*; a **port** (a number 0–65535) identifies a specific *application/service* running on that machine — this is what allows one machine to run a web server, an SSH server, and a mail server simultaneously, each reachable at the same IP but a different port. Certain low-numbered ports are conventionally reserved for well-known services (**well-known ports**, 0–1023): 22 = SSH, 80 = HTTP, 443 = HTTPS, 53 = DNS, 25 = SMTP.
 
@@ -2109,10 +2798,12 @@ A single-page index, grouped by the chapter that teaches it in depth — use thi
 | `pwd`, `cd`, `ls` | 2 | Navigation |
 | `mkdir`, `touch`, `cp`, `mv`, `rm`, `ln` | 3 | File/directory manipulation, links |
 | `cat`, `less`, `head`, `tail` | 5 | Viewing files |
-| `nano`, `vim` | 5 | Editing files |
-| `grep` | 6 | Search inside text |
+| `nano` | 5 | Simple terminal editing |
+| `vim` — modes, motions (`hjkl w b e 0 ^ $ gg G`), operators (`d c y` + motion), text objects (`iw i" i(`), visual (`v V ^v`), `:s` `:%s` `:g`, registers/marks/macros | 5 | Full modal editing mastery |
+| `grep` (`-E -P -o -v -w -r -n -c -m -f`), full BRE/ERE regex | 6 | Search inside text, pattern extraction |
 | `find` | 6 | Search the filesystem by properties |
 | `locate`, `updatedb` | 6 | Fast indexed filename search |
+| `xargs`, `tee`, `<(...)` process substitution | 4 | Turning pipelines into commands, splitting output |
 | `chmod`, `chown`, `chgrp`, `umask` | 7 | Permissions and ownership |
 | `setfacl`, `getfacl` | 7 | Access Control Lists |
 | `useradd`, `usermod`, `userdel`, `passwd`, `su`, `id`, `groups` | 8 | Users and groups |
