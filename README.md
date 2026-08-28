@@ -46,17 +46,22 @@
 - [Chapter 24: Logging and Monitoring](#chapter-24-logging-and-monitoring)
 - [Chapter 25: Privilege Escalation Concepts and Linux Capabilities](#chapter-25-privilege-escalation-concepts-and-linux-capabilities)
 - [Chapter 26: Containers and Virtualization Security Fundamentals](#chapter-26-containers-and-virtualization-security-fundamentals)
-- [Chapter 27: File Integrity, Timestamps, and Forensics Basics](#chapter-27-file-integrity-timestamps-and-forensics-basics)
+- [Chapter 27: Mandatory Access Control — SELinux and AppArmor](#chapter-27-mandatory-access-control--selinux-and-apparmor)
+- [Chapter 28: Troubleshooting Methodology](#chapter-28-troubleshooting-methodology)
+- [Chapter 29: File Integrity, Timestamps, and Forensics Basics](#chapter-29-file-integrity-timestamps-and-forensics-basics)
 
 **Part IX — Reference**
-- [Chapter 28: Distro/Kernel Enumeration and System Fingerprinting](#chapter-28-distrokernel-enumeration-and-system-fingerprinting)
+- [Chapter 30: Distro/Kernel Enumeration and System Fingerprinting](#chapter-30-distrokernel-enumeration-and-system-fingerprinting)
 - [Appendix A: Command Reference](#appendix-a-command-reference)
 - [Appendix B: Conceptual Map](#appendix-b-conceptual-map)
 - [Appendix C: Enumeration Methodology Checklist](#appendix-c-enumeration-methodology-checklist)
 - [Appendix D: Practical Labs](#appendix-d-practical-labs)
 - [Appendix E: Progression Roadmap](#appendix-e-progression-roadmap)
+- [Appendix F: Vim In Depth](#appendix-f-vim-in-depth)
 
 ---
+
+## Part I — Foundations
 
 ## Chapter 0: Orientation
 
@@ -93,7 +98,7 @@ Concretely, the path is:
 6. **The running system** (boot process and GRUB → processes, systemd, packages, disks, archives) — how a Linux machine comes up in the first place, then Linux as a *live* system once it's running, not just a static filesystem.
 7. **Networking** (fundamentals → investigation → Tor/Proxychains) — how the system talks to the world.
 8. **Remote access and perimeter defense** (SSH → firewalls → Fail2Ban) — securing the network surface you just learned about.
-9. **Visibility and depth** (logging, privilege escalation, containers, forensics) — how to *see* what a system is doing and reason about its weaknesses.
+9. **Visibility and depth** (logging, privilege escalation, containers, mandatory access control, troubleshooting methodology, forensics) — how to *see* what a system is doing, reason about its weaknesses, and diagnose it systematically when something's wrong.
 10. **Reference** — enumeration methodology, command index, labs, and a roadmap for continued learning.
 
 ```
@@ -106,9 +111,10 @@ Concretely, the path is:
         ┌──────────────────────────────────────────────────────────┘
         ▼
   9.Visibility & Depth ──► 10.Reference
-  (logging, privesc, containers, forensics)
+  (logging, privesc, containers, MAC, troubleshooting, forensics)
 
-  Each stage assumes EVERY earlier stage is already solid — nothing forward-references.
+  Each stage assumes every EARLIER stage's prerequisites are solid — but not that
+  you've memorized every preview a stage mentioned along the way (see below).
 ```
 
 Every chapter tells you, near its start, what it assumes you already know and why you're learning it now. If you ever feel lost, you can trust that the prerequisite was taught earlier — go back and find it rather than searching externally.
@@ -134,7 +140,20 @@ This book teaches offensive concepts (enumeration, privilege escalation reasonin
 - `⚠️ DANGER` marks commands that are destructive, can lock you out, or affect system availability — read these before running anything similar.
 - `🔐 SECURITY` marks a paragraph that connects the current topic directly to a security implication.
 - `📝 EXERCISE` marks a hands-on activity. Do them — reading about `chmod` and *doing* `chmod` build very different levels of understanding.
-- Terms are **bolded on first use** and defined immediately, in-line, the first time they appear — no forward references to "we'll explain this later."
+- Terms are **bolded on first use** and defined at or before that point — every concept a chapter *depends on* is taught in an earlier chapter, so you should never need to leave this document to follow the explanation in front of you. That is different from a **preview**: occasionally a paragraph will mention where a concept is covered *in full* later ("fully explained in Chapter 25") to show you where a thread leads — you are never expected to understand the full mechanism from the preview alone, only to recognize the term when you reach its real treatment.
+- 🧭 **VERIFY** marks a short instruction for checking, on your own system, what this book cannot promise in print: exact paths, exact output, exact defaults. Get comfortable running these — Linux systems vary more than any single book can capture, and the habit of checking rather than assuming is itself a core skill this book is trying to build.
+
+### A note on precision, and why this book avoids "always"
+
+Linux is not one thing — it's a kernel (Chapter 1.1) combined with, depending on the system, GNU userland tools, a specific shell, a specific init system, a specific filesystem, and a specific distribution's packaging conventions, each of which can behave differently. This book distinguishes between several layers of "how things behave," and tries to name which layer a given claim belongs to rather than presenting everything as uniform "Linux behavior":
+
+- **Kernel/POSIX behavior** — close to universal across any Linux system, and often across other Unix-like systems too (e.g., the read/write/execute permission model, Chapter 7).
+- **GNU/Linux conventions** — extremely common but not guaranteed (e.g., GNU `grep`'s long-option style `--color=auto`; a minimal/embedded system using BusyBox instead of GNU coreutils will differ in exact flag support).
+- **Bash-specific behavior** — true for Bash, not necessarily for `dash`, `zsh`, or a script's `#!/bin/sh` (which on Debian-family systems is `dash`, not Bash — a common source of scripts that work interactively but fail when actually executed as `#!/bin/sh`).
+- **systemd-specific behavior** — true on the large majority of current distros, but not on systems using a different init system (some minimal/embedded distros, some deliberately systemd-free distros like Devuan).
+- **Distribution-specific conventions** — file paths, default configs, and log locations that differ between Debian-family, Red Hat-family, and Arch, called out explicitly wherever they matter, rather than described once and assumed universal.
+
+Wherever this book uses words like "always," "every," "only," or "never," it means them literally for the layer of behavior under discussion — and wherever a real exception exists, it's named rather than smoothed over. When you're not sure which layer you're dealing with on your own machine, that's exactly what the 🧭 **VERIFY** callouts are for: check `man bash` vs. `man sh`, run `systemctl` and see if it exists or errors, run `cat /etc/os-release` (Chapter 30) — the goal is for you to be able to resolve the uncertainty yourself, not to memorize a list of exceptions.
 
 You need a Linux environment to get the most from this book: a VM (VirtualBox/VMware with Debian, Ubuntu, or similar), WSL2, or a cloud VPS. Anything running a modern kernel and Bash will do. Nothing here requires special hardware.
 
@@ -211,7 +230,7 @@ You'll encounter distros grouped into a few major "families," differing mainly i
 
 Security-focused distros like **Kali Linux** and **Parrot OS** are Debian-based distros with a huge collection of pentesting tools preinstalled — they are not a fundamentally different kernel or OS, just Debian with a different default toolset and some default configuration changes (e.g., running as root by default in older Kali versions, since changed).
 
-📝 **EXERCISE 1**: Open a terminal on your Linux system. Run `echo $0` — this prints the name of your current shell. Then run `cat /etc/os-release` — this prints identifying information about your distro. You'll use both of these commands again properly in Chapter 28.
+📝 **EXERCISE 1**: Open a terminal on your Linux system. Run `echo $0` — this prints the name of your current shell. Then run `cat /etc/os-release` — this prints identifying information about your distro. You'll use both of these commands again properly in Chapter 30.
 
 ---
 
@@ -348,7 +367,7 @@ There are several **file types** in Linux; `ls -l` shows the type as the very fi
 
 Here is the concept most tutorials skip, and it will make links, deletion, and disk forensics make sense: a file's **name** and a file's **data** are two separate things in Linux.
 
-Every file on a filesystem has an **inode** ("index node") — a data structure stored on disk containing all of the file's *metadata*: its type, its permissions, its owner (UID) and group (GID), its size, its timestamps (more in Chapter 27), and, crucially, **pointers to where the file's actual data blocks live on disk**. Every inode has a unique number (the **inode number**) on its filesystem.
+Every file on a filesystem has an **inode** ("index node") — a data structure stored on disk containing all of the file's *metadata*: its type, its permissions, its owner (UID) and group (GID), its size, its timestamps (more in Chapter 29), and, crucially, **pointers to where the file's actual data blocks live on disk**. Every inode has a unique number (the **inode number**) on its filesystem.
 
 The filename you see in `ls` is **not stored in the inode**. It's stored in the *directory* that contains the file, as an entry mapping a name → an inode number. A directory, structurally, is just a special file whose content is a list of (filename, inode number) pairs.
 
@@ -407,7 +426,7 @@ Now the practical toolbox, all building on the concepts above.
 
 **`mkdir`** — make directory. `mkdir -p parent/child/grandchild` creates all missing intermediate directories at once (`-p` = "parents").
 
-**`touch filename`** — creates an empty file if it doesn't exist; if it *does* exist, updates its modification timestamp to now (relevant to Chapter 27 forensics — an attacker can use `touch -r` to copy timestamps from another file to disguise when a file was actually modified, called **timestomping**).
+**`touch filename`** — creates an empty file if it doesn't exist; if it *does* exist, updates its modification timestamp to now (relevant to Chapter 29 forensics — an attacker can use `touch -r` to copy timestamps from another file to disguise when a file was actually modified, called **timestomping**).
 
 **`cp source dest`** — copy. `cp -r sourcedir destdir` copies recursively (required for directories). `cp -p` preserves permissions/ownership/timestamps instead of resetting them to the copying user's defaults — important when preserving evidence during forensic work.
 
@@ -593,7 +612,35 @@ $ { echo "=== Scan started ==="; date; nmap -sV target; echo "=== Scan finished 
 The `{ }` form runs in your **current shell** (any variable it sets persists afterward); the `( )` form runs in a **subshell** (a fresh child process — anything it sets, like a `cd` or a variable, disappears once the subshell exits, leaving your current shell untouched). Use `( )` specifically when you want isolation — e.g., `(cd /tmp && rm -rf staging/*)` changes directory *only inside that subshell*, guaranteeing your own shell's working directory is unaffected even if something inside goes wrong.
 
 📝 **EXERCISE 4a**: Build one pipeline that (1) finds every `.log` file under `/var/log` modified in the last 7 days, (2) safely passes them through `xargs` (using the `-print0`/`-0` pairing) to `wc -l` each one, and (3) uses `tee` so the results are both shown on screen and saved to `~/log_line_counts.txt`.
+
 ---
+
+### 🧪 Mini-Lab: End of Part I — "Making sense of a messy directory"
+
+**Objective**: Combine filesystem navigation, inode/link behavior, and stream redirection into one realistic task, without yet using any permissions or user concepts (those come in Part III).
+
+**Scenario**: You've been handed a directory of oddly-organized text files from a departing colleague and need to make it usable before you can search it properly (Part II).
+
+**Environment assumptions**: Any Linux system with a home directory you can write to — no root/sudo needed for this lab.
+
+**Tasks**:
+1. Create `~/lab1/raw/` and, inside it, three files named `session1.txt`, `session2.txt`, `session3.txt`, each containing a few lines of arbitrary text (use `echo "line" >> file` a few times per file).
+2. Create a **hard link** from `session1.txt` to `~/lab1/session1_backup.txt`, and a **symbolic link** from `session2.txt` to `~/lab1/session2_link.txt`.
+3. Delete the *original* `session1.txt`. Confirm the backup still has the data. Delete the *original* `session2.txt`. Confirm what happens to the symlink.
+4. Using only redirection and pipes (no `grep` yet — that's Part II), combine all three original session files' surviving content into one file called `combined.txt`, then use `wc -l` to report the total line count.
+5. Run `stat` on `combined.txt` and identify its inode number and its three timestamps.
+
+**Hints**: Step 3 is the point of the lab — predict what happens to each link *before* you run the delete, then check whether you were right.
+
+**Expected observations**: The hard-linked backup should retain its data after the original is deleted (same inode, Chapter 3.2). The symlink should become "broken" — `ls -l` will still show it, but attempting to read it will fail, because it stored a *path*, not a data reference (Chapter 3.3).
+
+**Common mistakes**: Confusing "the symlink file is deleted" with "the symlink is broken" — the symlink *file itself* still exists; it just no longer resolves to anything.
+
+**Concepts reinforced**: Chapter 2 (paths), Chapter 3 (inodes, hard vs. symbolic links), Chapter 4 (redirection, pipes, `wc`).
+---
+
+## Part II — Finding and Manipulating Information
+
 ## Chapter 5: Viewing and Editing Files
 
 You now understand streams and redirection well enough to understand *why* these commands behave as they do — most of them are, at heart, simple programs that read stdin or a file and write to stdout.
@@ -616,343 +663,28 @@ $ tail -f /var/log/auth.log
 
 You will need a **text editor** that runs inside the terminal (a "TUI" editor), because you'll frequently be editing config files over SSH on a remote box with no graphical interface at all.
 
-**`nano`** is the beginner-friendly option: open with `nano filename`, edit like a normal text editor, and the bottom of the screen lists the available commands using the `^` symbol for the `Ctrl` key — `^O` (Ctrl+O) to save ("Write Out"), `^X` to exit. Nano is nearly universal and forgiving; use it for anything you need to edit quickly and correctly under pressure.
+**`nano`** is the beginner-friendly option: open with `nano filename`, edit like a normal text editor, and the bottom of the screen lists the available commands using the `^` symbol for the `Ctrl` key — `^O` (Ctrl+O) to save ("Write Out"), `^X` to exit. Nano is widely available and forgiving; use it for anything you need to edit quickly and correctly under pressure.
 
 **`vim`** (or the older `vi`) is a **modal editor** — it has distinct *modes* that determine what your keystrokes do, which is what makes it initially confusing and eventually extremely fast. The two modes you must know to survive:
 
-- **Normal mode** (the mode you start in): keystrokes are *commands*, not text. `h`/`j`/`k`/`l` move left/down/up/right; `dd` deletes a line; `yy` copies ("yanks") a line; `p` pastes; `/pattern` searches; `:wq` saves and quits; `:q!` quits **without** saving (discarding changes) — this is the command every beginner needs memorized, because if you're stuck in vim not knowing what to do, `Esc` then `:q!` then Enter always gets you out.
+- **Normal mode** (the mode you start in): keystrokes are *commands*, not text. `h`/`j`/`k`/`l` move left/down/up/right; `dd` deletes a line; `yy` copies ("yanks") a line; `p` pastes; `x` deletes a single character; `u` undoes; `/pattern` searches; `:wq` saves and quits; `:q!` quits **without** saving (discarding changes) — this is the command every beginner needs memorized, because if you're stuck in vim not knowing what to do, `Esc` then `:q!` then Enter always gets you out.
 - **Insert mode**: keystrokes are typed as literal text, like a normal editor. Enter it from normal mode with `i` (insert before cursor) or `a` (append after cursor). Return to normal mode with `Esc`.
 
-Why does `vim` matter enough to learn despite `nano` being easier? Because `vi`/`vim` is present on essentially *every* Unix-like system by default, including minimal servers and recovery environments where `nano` might not be installed — as a security professional you will regularly land on boxes where `vim`/`vi` is your only editor option.
+Why does `vim` matter enough to learn despite `nano` being easier? Because some form of `vi` ships by default on most Unix-like systems, including many minimal servers, recovery environments, and containers where `nano` isn't installed — as a security professional you will regularly land on boxes where a `vi`-family editor is your only option. 🧭 **VERIFY**: don't assume — run `which vim vi nano` on any new box before you need an editor under pressure; some minimal/embedded systems (e.g., BusyBox-based images) ship only a small `vi` clone with a limited command set, not full `vim`.
 
-📝 **EXERCISE 5**: Open a test file with `vim`, press `i`, type a line of text, press `Esc`, type `:wq` and Enter to save and quit. Reopen it, press `Esc` then `:q!` to practice exiting *without* saving after making a change.
+**One trick worth knowing now, before anything else**: you open a file, edit it, then realize you needed `sudo` to save — without losing your changes, run `:w !sudo tee % > /dev/null` from inside vim. This writes your buffer through `sudo tee` (piping to a privileged process, Chapter 4.7) instead of writing directly, using `%` (vim's shorthand for "the current file's path"). This matters beyond convenience: `visudo` (Chapter 9.3) and `crontab -e` (Chapter 14.6) both open your `$EDITOR`, which defaults to a `vi`-family editor on most systems — meaning the handful of commands above are not optional trivia, they're what you'll be handed at some of the most privileged editing moments you'll encounter.
 
-### 5.3 Vim's mental model: modes as a state machine
+The material above is enough to survive. For the full picture — vim's operator+motion grammar, text objects, visual-block editing, search-and-replace with `:s`/`:g`, registers, marks, and macros (genuinely useful for security work like turning a raw IOC list into firewall rules) — see **[Appendix F: Vim In Depth](#appendix-f-vim-in-depth)**, which you can read now or come back to once you're comfortable with the basics.
 
-Everything confusing about vim at first resolves once you stop thinking of it as "a text editor with weird shortcuts" and start thinking of it as a **state machine**: at any moment you are in exactly one **mode**, and the *same key* does something completely different depending which mode you're in. `d` in Normal mode starts a delete operation; `d` in Insert mode just types the letter "d." This is the single idea underneath everything else in this section.
+📝 **EXERCISE 5**: Open a test file with `vim`, press `i`, type a line of text, press `Esc`, type `:wq` and Enter to save and quit. Reopen it, press `Esc` then `:q!` to practice exiting *without* saving after making a change. *Expected observation*: after `:q!`, your edit should be gone — confirm by reopening the file a third time. *Common mistake*: pressing `:wq` while still in Insert mode types the literal characters `:wq` into the file instead of running the command — always confirm you've pressed `Esc` first (the mode indicator, if your vim shows one, will not say `-- INSERT --`).
 
-```
-                          Esc
-        ┌───────────────────────────────────┐
-        │                                    │
-        ▼                                    │
-  ┌─────────────┐    i, a, o, O, ...    ┌─────────────┐
-  │             │ ─────────────────────►│             │
-  │   NORMAL    │                       │   INSERT    │
-  │   (default; │◄───────────────────── │  (typing    │
-  │   commands) │          Esc          │   literal   │
-  │             │                       │   text)     │
-  └─────────────┘                       └─────────────┘
-     │      ▲
- v,V,^V│    │ Esc                 :              ┌─────────────┐
-     ▼      │                ┌─────────────────► │  COMMAND-   │
-  ┌─────────────┐            │                    │  LINE       │
-  │   VISUAL    │            │                    │  (:w :q :s  │
-  │ (selecting  │            │                    │   etc.)     │
-  │  text)      │────────────┘                    └─────────────┘
-  └─────────────┘        (after acting on
-                           a selection)
-```
-
-Four modes matter for day-to-day use:
-
-| Mode | What keystrokes do | How you enter it | How you leave it |
-|---|---|---|---|
-| **Normal** | Each key (or short key sequence) is a **command**: move, delete, copy, etc. This is where you spend most of your time and where vim starts. | Default on open; `Esc` from anywhere | — |
-| **Insert** | Keys are typed as literal text, like any ordinary editor. | `i`, `a`, `o`, `O`, `c`+motion (5.5), etc., from Normal | `Esc` |
-| **Visual** | Movement keys **extend a selection** instead of just moving the cursor; then an operator acts on the whole selection. | `v` (character), `V` (line), `Ctrl+v` (block), from Normal | `Esc`, or an operator applied |
-| **Command-line** | Typing after `:` runs an **Ex command** — save, quit, search-and-replace, settings. | `:` (or `/`, `?` for search) from Normal | `Enter` (runs it) or `Esc` (cancels) |
-
-**The one command that always gets you out of trouble**: `Esc` then `:q!` then `Enter` — discard any changes and quit, regardless of what mode or mess you're currently in.
-
-### 5.4 Movement (motions) — moving without ever touching arrow keys
-
-The reason vim is fast once learned is that your hands never leave the "home row" — `h`/`j`/`k`/`l` replace the arrow keys, positioned exactly where your fingers already rest:
-
-```
-              ↑
-        h  ◄  j/k  ►  l
-     (left) (down/up) (right)
-
-        ┌───┬───┬───┬───┐
-        │ h │ j │ k │ l │   ← physically adjacent on a QWERTY keyboard,
-        └───┴───┴───┴───┘     directly under your right hand's resting fingers
-         ◄   ▼   ▲   ►
-```
-
-Beyond single characters, vim gives you **motions** that jump by meaningful units of text — and every motion below can be prefixed with a **count** to repeat it (`5j` = down 5 lines, `3w` = forward 3 words):
-
-**Word motions:**
-```
-The quick-brown fox jumps
- w──►      w──►    w──►      (w = start of NEXT word; punctuation counts as its own word)
-      e──►     e──►    e──► (e = end of current/next word)
- W──────►      W──►    W──►  (W = next WORD — whitespace-delimited only, ignores punctuation)
-```
-- `w` — jump forward to the start of the next word (stops at punctuation as its own "word").
-- `b` — jump backward to the start of the previous word.
-- `e` — jump forward to the end of the current/next word.
-- `W`/`B`/`E` — same, but treat punctuation as part of the word (only whitespace separates "WORDS") — useful for jumping across `my-file_name.txt` in one hop instead of stopping at every `-` and `.`.
-
-**Line motions:**
-```
-    0         ^                                              $
-    │         │                                               │
-    ▼         ▼                                               ▼
-    ····text starts here, rest of the line continues on...
-    ▲                                                          ▲
-  column 0                                              end of line
- (true start,               ^ = first NON-BLANK           (last char)
-  incl. leading spaces)       character
-```
-- `0` — start of line (column 0, literally, including leading whitespace).
-- `^` — first non-blank character of the line (where the actual content starts — usually what you want).
-- `$` — end of line.
-
-**Vertical/file motions:**
-- `gg` — jump to the very first line of the file.
-- `G` — jump to the very last line of the file.
-- `:N` or `NG` — jump to line number `N` (e.g., `:42` or `42G` jumps to line 42 — genuinely useful when a compiler error or `grep -n` (Chapter 6.1) points you at an exact line).
-- `Ctrl+d` / `Ctrl+u` — scroll half a screen down/up.
-- `{` / `}` — jump backward/forward by a whole **paragraph** (blank-line-separated block).
-
-**Search as movement** — this is a critical idea: in vim, **searching moves the cursor**, and once there, you can immediately combine it with an editing operator (5.5):
-- `/pattern` then `Enter` — search forward for `pattern` (vim's search uses regex, so everything from Chapter 6.1's grep patterns largely transfers directly); `n` repeats the search forward, `N` repeats it backward.
-- `?pattern` — search backward.
-- `*` — search forward for the **word currently under the cursor**, instantly — one of the most-used vim shortcuts in practice, since you almost never want to type out a word you're already looking at.
-- `f x` / `t x` — jump forward on the **current line** to the next literal character `x` (`f` lands ON it, `t` lands just BEFORE it); `F`/`T` do the same backward. `;` repeats the last `f`/`t`, `,` reverses it.
-- `%` — jump to the matching bracket/parenthesis/brace — extremely useful for navigating code and config files.
-
-### 5.5 Editing: the operator + motion grammar (this is the actual key to vim)
-
-Here is the single idea that turns vim from "a list of shortcuts to memorize" into something you can *derive on the fly*: normal-mode editing follows a **grammar**, exactly like a sentence — **operator + motion = action**. Once you know a handful of operators and a handful of motions (which you already have, from 5.4), you can combine *any* operator with *any* motion and it does exactly what you'd expect, without memorizing the combination as a separate command.
-
-```
-   OPERATOR          +          MOTION          =           RESULT
-  ┌─────────┐                 ┌─────────┐               ┌──────────────────┐
-  │    d    │  (delete)       │    w    │  (word)       │  dw = delete to   │
-  │    c    │  (change)   +   │    $    │  (end of line)│      next word    │
-  │    y    │  (yank/copy)    │    j    │  (down a line)│                   │
-  └─────────┘                 └─────────┘               └──────────────────┘
-
-        Examples, read as "OPERATOR the text covered by MOTION":
-
-        d  w    →  delete   [to start of next word]
-        d  $    →  delete   [to end of line]
-        c  i"   →  change   [inside the quotes]
-        y  y    →  yank     [the whole line]  (operator doubled = "whole line")
-        d  d    →  delete   [the whole line]
-        >  }    →  indent   [to end of paragraph]
-```
-
-The three operators you'll use constantly:
-- **`d`** (delete) — deletes the text covered by the motion, and **also copies it** to the unnamed register (so a delete doubles as a cut, ready to paste — see 5.7).
-- **`c`** (change) — deletes the text covered by the motion **and drops you into Insert mode** immediately after, ready to type the replacement. Think of `c` as "delete, then let me type."
-- **`y`** (yank) — copies the text covered by the motion, without deleting anything.
-
-Doubling any operator (`dd`, `cc`, `yy`) is shorthand for "apply this operator to the **whole current line**."
-
-A count works on either side and multiplies: `3dw` (delete 3 words) and `d3w` (same thing) both work; `2dd` deletes 2 lines.
-
-**Beyond `d`/`c`/`y`, the standalone single-key edits** (no motion needed — they act immediately):
-- `x` — delete the single character under the cursor (shorthand for `dl`).
-- `X` — delete the character before the cursor.
-- `r` then a character — replace just the character under the cursor with the one you type next, staying in Normal mode.
-- `R` — enter Replace mode: typing overwrites existing characters instead of inserting, until `Esc`.
-- `J` — join the current line with the next one (removing the newline between them, inserting a space).
-- `~` — toggle the case of the character under the cursor.
-- **`u`** — undo the last change; **`Ctrl+r`** — redo. Vim's undo history is deep (many steps) and, unlike some editors, undo itself is undoable via redo — you can move freely back and forth.
-- **`.`** — **repeat the last change**. This is disproportionately powerful: make one edit (say, `cw` to change a word), move somewhere else, press `.`, and the exact same edit happens again at the new cursor position — a huge fraction of real vim speed comes from combining a precise motion, one edit, and repeated `.` presses instead of retyping the same edit repeatedly.
-
-### 5.6 Text objects: editing by *structure*, not just position
-
-**Text objects** extend the operator+motion grammar with units that understand the *structure* of what's around your cursor — a word, a quoted string, a set of parentheses — regardless of exactly where inside that structure your cursor currently sits. They always take the form `i` (inner — the contents only) or `a` (a/around — the contents **plus** the surrounding delimiters), followed by a structure letter:
-
-```
-        function(  "hello world"  ,  42  )
-                    ▲
-              cursor is HERE, anywhere inside the quotes
-
-    ci"  →  changes:     function(  ""  ,  42  )     ← quotes KEPT, contents replaced
-                                     ▲ cursor now here in insert mode
-
-    ca"  →  changes:     function(  ,  42  )         ← quotes REMOVED along with contents
-```
-
-| Text object | Meaning |
-|---|---|
-| `iw` / `aw` | inner word / a word (aw includes trailing whitespace) |
-| `i"` / `a"` | inside double quotes / including the quotes (same idea for `i'`/`a'`, `` i` ``/`` a` ``) |
-| `i(` `ib` / `a(` `ab` | inside parentheses / including the parens (also `i)`, both work identically) |
-| `i{` `iB` / `a{` `aB` | inside curly braces / including the braces |
-| `i[` / `a[` | inside square brackets / including the brackets |
-| `ip` / `ap` | inner paragraph / a paragraph (including trailing blank line) |
-| `it` / `at` | inside an HTML/XML tag / including the tags — e.g. useful editing config XML |
-
-The reason this matters so much for real editing speed: **your cursor does not need to be at the boundary of anything.** If your cursor is anywhere inside a quoted string, anywhere inside a function call's parentheses, `ci"` or `di(` does the right thing without you first navigating to an exact character — this is precise, structural editing, not character-counting.
-
-### 5.7 Visual mode: select first, then act
-
-Visual mode flips the grammar around: instead of "operator then motion," you **select** a region first (using the exact same motions from 5.4, now extending a highlighted selection instead of just moving), then apply an operator to whatever's selected.
-
-```
-  NORMAL mode grammar:   [operator] + [motion]           →  dw
-  VISUAL mode grammar:   [enter visual] + [motion(s) to select] + [operator]  →  v  e  d
-```
-
-Three flavors, entered from Normal mode:
-- **`v`** — **characterwise** visual: selection grows character by character as you move.
-- **`V`** — **linewise** visual: selection grows whole line by whole line — ideal for "delete/copy/indent these 5 lines."
-- **`Ctrl+v`** — **blockwise (column) visual**: selection is a rectangular block, independent per line — this is the one most editors *cannot* do at all, and it's genuinely powerful:
-
-```
-  Deleting a common prefix from every line (e.g., stripping "    " indentation,
-  or a log-line timestamp) with a column-block selection:
-
-  [2024-08-20] ERROR: connection refused         [2024-08-20] ─┐
-  [2024-08-20] ERROR: timeout                     [2024-08-20]  ├─ Ctrl+v, move
-  [2024-08-20] WARN:  retry attempt                [2024-08-20] ─┘  down + right
-                                                                     to select the
-       Ctrl+v, select the block, then  d                            BLOCK, then
-       deletes that exact rectangle from EVERY                      one `d` removes
-       selected line simultaneously:                                it from all lines
-                                                                      at once
-  ERROR: connection refused
-  ERROR: timeout
-  WARN:  retry attempt
-```
-
-Once a selection is active, most operators from 5.5 apply directly to it: `d` deletes the selection, `y` yanks it, `c` changes it, `>`/`<` indent/outdent it, `gu`/`gU` lowercase/uppercase it. In **block** visual specifically, `I` (insert) or `A` (append) lets you type text that's inserted at the same column on **every selected line simultaneously** — e.g., commenting out a block of config lines by block-selecting the first column and pressing `I#Esc`.
-
-### 5.8 Search and replace, and the global command
-
-Vim's `:s` (substitute) command is `sed`-like, and once you've internalized it you can do precise, previewable, multi-line edits vastly faster than hand-editing:
-
-```
-:s/old/new/        →  replace the FIRST match on the CURRENT line only
-:s/old/new/g        →  replace ALL matches on the current line   (g = global on this line)
-:%s/old/new/g         →  replace ALL matches in the WHOLE FILE   (% = every line)
-:%s/old/new/gc          →  same, but ASK for confirmation before each replacement (c = confirm)
-:5,12s/old/new/g          →  replace only within LINES 5 through 12
-:%s/\d\+/[REDACTED]/g       →  regex on the LEFT side works too (here: replace every run
-                                of digits with the literal text [REDACTED] — genuinely
-                                useful for sanitizing a log file before sharing it)
-```
-```
-                  :  %   s   /  old  /  new  /  g  c
-                  │  │   │   │   │    │   │   │  │
-                  │  │   │   │   │    │   │   │  └─ flag: confirm each one
-                  │  │   │   │   │    │   │   └──── flag: all matches, not just first
-                  │  │   │   │   │    │   └──────── replacement text
-                  │  │   │   │   │    └──────────── (delimiter — can be any character,
-                  │  │   │   │   │                    e.g. use : instead of / when your
-                  │  │   │   │   │                    pattern itself contains slashes,
-                  │  │   │   │   │                    like a file path)
-                  │  │   │   │   └───────────────── pattern to find
-                  │  │   │   └───────────────────── (delimiter)
-                  │  │   └───────────────────────── substitute command
-                  │  └───────────────────────────── range: EVERY line
-                  └──────────────────────────────── enter command-line mode
-```
-
-The **global command**, `:g`, is a different, even more general tool: it runs **any** Ex command against every line matching a pattern:
-```
-:g/DEBUG/d              # delete every line containing "DEBUG" — instant log noise cleanup
-:g/^$/d                  # delete every BLANK line in the file
-:g/ERROR/normal A [!]     # append " [!]" to the end of every line containing "ERROR"
-```
-🔐 **SECURITY**: `:g/pattern/d` run against a large config or log file, opened directly over an SSH session (Chapter 21), is a genuinely common, fast way to strip noise or redact sensitive lines before copying a file's contents elsewhere — no separate `sed` invocation needed, done entirely inside the editor you already have open.
-
-### 5.9 Registers, marks, and macros
-
-**Registers** are vim's version of clipboards — but there are many of them, not just one. Every `d`, `c`, and `y` from 5.5 writes to the **unnamed register** by default (accessed with a bare `p`/`P`), but you can direct any yank/delete into a **named register** (`a` through `z`) by prefixing with `"letter`:
-```
-"ayy      →  yank the current line into register a  (instead of the unnamed default)
-"ap        →  paste FROM register a
-"Ayy         →  UPPERCASE letter APPENDS to register a instead of overwriting it
-```
-This lets you hold several different pieces of copied text simultaneously — impossible with a single-clipboard editor.
-
-**Marks** let you bookmark a position and jump back to it instantly:
-```
-ma      →  set mark "a" at the current cursor position
-`a       →  jump back to exactly that position (backtick + letter)
-'a        →  jump back to the START OF THE LINE that mark is on (apostrophe + letter — less precise, often what you want)
-``          →  jump back to where you were BEFORE your last jump (two backticks — a "toggle back" shortcut)
-```
-
-**Macros** record a sequence of keystrokes and let you replay it — this is where vim genuinely outperforms almost every other editor for **repetitive, structured edits**, which is exactly the kind of editing security work involves constantly (cleaning up exported log data, reformatting a list of IOCs, normalizing a config file line by line):
-
-```
-  RECORD:  q  a   [... any normal-mode keystrokes/edits ...]   q
-           │  │                                                 │
-           │  └─ into register "a"                              └─ stop recording
-           └──── start recording a macro
-
-  PLAY:    @a          →  replay the macro stored in register a, once
-           @@           →  replay the LAST-PLAYED macro again (repeat without retyping @a)
-           10@a           →  replay the macro 10 times in a row
-```
-Worked example — you have a file with one IP address per line and need to turn each into a `ufw deny from <ip>` firewall command (Chapter 22.2):
-```
-203.0.113.5             qa  I ufw deny from <Esc> A <Esc> j q     10@a
-198.51.100.20     ──►   (record: go to start of line, insert       (replay 9 more
-203.0.113.44               "ufw deny from ", go to end of          times — now
-...                         line, move down a line, stop)          every line is
-                                                                     transformed)
-```
-becomes
-```
-ufw deny from 203.0.113.5
-ufw deny from 198.51.100.20
-ufw deny from 203.0.113.44
-...
-```
-🔐 **SECURITY**: This exact pattern — record one transformation, replay it across every remaining line with a count — is a genuinely common technique for turning a raw list of indicators (IPs, hashes, domains) pulled from a log-analysis pipeline (Chapter 6) into ready-to-use firewall rules, `grep` patterns, or YARA/Sigma-style entries, entirely inside the editor, without writing a separate script for a one-off transformation.
-
-### 5.10 Buffers, windows, and multiple files
-
-Open several files at once: `vim file1.txt file2.txt file3.txt`. Each open file is a **buffer**; navigate between them with `:bn` (next buffer), `:bp` (previous), `:b2` (jump to buffer 2), `:ls` (list all open buffers).
-
-**Splits** let you see multiple buffers on screen simultaneously:
-```
-  :split (or :sp)          :vsplit (or :vsp)
-  ┌─────────────────┐      ┌─────────┬─────────┐
-  │   buffer A       │      │         │         │
-  ├─────────────────┤      │ buffer  │ buffer  │
-  │   buffer B       │      │   A     │   B     │
-  └─────────────────┘      │         │         │
-   (horizontal split)      └─────────┴─────────┘
-                             (vertical split)
-```
-Move between split windows with `Ctrl+w` followed by a direction (`h`/`j`/`k`/`l`), or `Ctrl+w` `Ctrl+w` to cycle through them. A common real workflow: split-open a config file and its corresponding log file side by side (`:vsp /var/log/nginx/error.log`) to correlate a change with its effect without leaving the editor.
-
-### 5.11 Configuration, and the trick every sysadmin eventually needs
-
-Vim reads `~/.vimrc` on startup for personal settings. A minimal, genuinely useful starting config:
-```vim
-set number          " show line numbers (matches what grep -n / error messages report)
-set relativenumber   " show line numbers RELATIVE to the cursor -- makes counts like 5dd trivial to aim
-syntax on              " syntax highlighting
-set hlsearch            " highlight all matches of the current search
-set ignorecase           " case-insensitive search...
-set smartcase              " ...unless the search pattern itself contains an uppercase letter
-```
-
-**The single most useful "I forgot something" trick**: you open a file, make edits, then discover you needed `sudo` to save it — and you don't want to lose your changes by quitting. Rather than re-opening the whole file with `sudo vim`, from inside vim run:
-```
-:w !sudo tee % > /dev/null
-```
-This writes (`:w`) your buffer's content, piped (`!`) through a shell command instead of directly to the file: `sudo tee %` (where `%` is vim's shorthand for "the current file's path," and `tee`, from 4.7, writes stdin both to that path *and* to stdout, which is discarded here via `> /dev/null` since you don't need to see it echoed back) — using `sudo` on `tee` instead of on `vim` itself, which is exactly what lets an already-open, already-edited buffer be saved with elevated privilege without losing any work.
-
-**Why vim specifically, one more time**: recall from 5.2 that `vi`/`vim` ships on essentially every Unix-like system by default — and note that `visudo` (Chapter 9.3) and `crontab -e` (Chapter 14.6) both open your `$EDITOR`, which defaults to `vi`/`vim` on most systems. Everything in this section — modes, motions, operators, text objects, `:%s`, macros — is therefore not optional trivia for a Linux security professional; it's the editor you will be handed, with no alternative, at some of the most privileged, highest-stakes editing moments you'll encounter (editing `/etc/sudoers`, a live firewall script, a crontab under time pressure during an incident).
-
-📝 **EXERCISE 5a**: Create a file with 10 lines, each containing a fake IP address (one per line, anything like `10.0.0.` + a number). Using only what this section taught: (1) use `V` + `j` a few times + `d` to delete a block of 3 lines; (2) undo that with `u`; (3) use `:%s/10\.0\.0\./192.168.1./g` to rewrite every line's prefix; (4) record a macro that prepends `ufw deny from ` to one line and replay it across the rest with a count; (5) finally, use `dd` on the first line, then `p` to paste it back one line lower, confirming you understand exactly what `d`/`p`/registers did.
 ---
 
 ## Chapter 6: Searching — grep, find, locate
 
 You now know how to view files and connect commands with pipes. This is where those two skills combine into real investigative power — searching *inside* file content, and searching the filesystem *for* files, are the two core skills of enumeration, log analysis, and CTF work.
+
+> 🔎 **A preview of the enumeration mindset** (not a prerequisite — you'll build the full version in Chapter 30 and Appendix C): every security investigation, from a CTF box to a real incident, starts with the same basic question repeated over and over — *"what's actually here, and is it what I expect?"* `grep` and `find`, learned properly in this chapter, are the first two tools that let you ask that question systematically instead of guessing. As you learn each new topic in the chapters ahead (permissions, processes, networking...), notice that this book keeps returning to the same small set of investigative questions applied to a new domain — that repetition **is** the enumeration mindset; there's no separate trick to learn later, just more places to point the same habit.
 
 ### 6.1 `grep` — searching inside text
 
@@ -1015,7 +747,7 @@ Key filters:
 - `-size +10M` / `-size -1k` — filter by size (`+` larger than, `-` smaller than).
 - `-user name` / `-group name` — filter by owner/group (Chapter 8).
 - `-perm mode` — filter by permission bits (Chapter 7 explains octal notation this relies on).
-- `-mtime n` — modified `n` days ago; `-mtime -n` means "less than `n` days ago" (i.e., more recent than); `-mtime +n` means "more than `n` days ago." There are equivalents for access time (`-atime`) and inode change time (`-ctime`) — the crucial difference between these three timestamps is fully unpacked in Chapter 27.
+- `-mtime n` — modified `n` days ago; `-mtime -n` means "less than `n` days ago" (i.e., more recent than); `-mtime +n` means "more than `n` days ago." There are equivalents for access time (`-atime`) and inode change time (`-ctime`) — the crucial difference between these three timestamps is fully unpacked in Chapter 29.
 
 Actions:
 - `-delete` — deletes every matched file. ⚠️ **DANGER**: test your filters with no action (or with `-print`, the default) *before* adding `-delete`. A mistyped `find` with `-delete` can wipe out far more than intended.
@@ -1188,7 +920,35 @@ $ grep -rl "eval(" /var/www --include="*.php" | xargs -I{} ls -la {}
 Stage 1 (`grep -rl`) finds *which files* contain a suspicious pattern (`-l` = filenames only, from Chapter 6.1); stage 2 (`xargs`) takes that list of filenames and runs a **second** command against each one — here, getting detailed metadata (owner, permissions, timestamp — Chapters 7 and 26) on every flagged file in one pipeline, without manually copy-pasting filenames between commands.
 
 📝 **EXERCISE 6a**: Using only `grep -E` (extended mode), write a single pattern that matches a line containing either an IPv4 address **or** the literal word `unauthorized`, case-insensitively. Then take the SUID-binary list you saved in Exercise 6, and use `grep -v` to produce a second list showing only the binaries that are **not** `/usr/bin/passwd` or `/usr/bin/sudo` (i.e., filter out the two well-known, expected entries so only unusual ones remain) — this is precisely the kind of noise-reduction step a real SUID audit (Chapter 25.2) starts with.
+
 ---
+
+### 🧪 Mini-Lab: End of Part II — "Triaging a noisy log file"
+
+**Objective**: Combine editing and searching skills into a realistic log-triage task.
+
+**Scenario**: A teammate exported a suspicious-looking web server access log and asked you to pull out the noisiest source IPs and remove obvious junk lines before sharing it further.
+
+**Environment assumptions**: Any Linux system; no root needed. You'll build the sample log yourself since a real one isn't provided.
+
+**Tasks**:
+1. Build a fake log file `~/lab2/access.log` with ~20 lines in this rough shape (vary the IPs and status codes yourself): `203.0.113.5 - - "GET /login HTTP/1.1" 401` — include several repeated IPs and a handful of `DEBUG:` junk lines mixed in.
+2. Open the file in `vim` and use `:g/DEBUG/d` (Chapter 5's Appendix F, or just `grep -v` if you haven't read Appendix F yet) to remove every junk line, then save.
+3. Using `grep -oE` and the IPv4 pattern from Chapter 6, extract every IP address into its own file.
+4. Using `sort | uniq -c | sort -rn`, produce a ranked list of the noisiest IPs.
+5. Using `find`, locate every file under `~/lab2/` modified in the last hour.
+
+**Hints**: If you skipped Appendix F, `grep -v "DEBUG" access.log > cleaned.log` accomplishes the same cleanup step non-interactively.
+
+**Expected observations**: Your ranked IP list should have the IP you repeated most often at the top. `find -mtime` style filters may not have fine enough granularity for "last hour" on some systems — 🧭 **VERIFY**: check whether your `find` supports `-mmin` (minutes) for finer-grained testing if `-mtime` isn't precise enough.
+
+**Common mistakes**: Forgetting `-o` on `grep` and getting whole matching *lines* instead of just the extracted IP addresses; forgetting `sort` before `uniq -c` (Chapter 6.7 explains why `uniq` alone won't work without it).
+
+**Concepts reinforced**: Chapter 5 (editing), Chapter 6 (grep, regex, find, pipelines).
+---
+
+## Part III — Identity and Access
+
 ## Chapter 7: Permissions and Ownership
 
 This is one of the most important chapters in this book. Nearly every privilege-escalation path, every "why can't I run this," every hardening checklist item, and every security misconfiguration you'll investigate as a professional traces back to the concepts here.
@@ -1234,6 +994,34 @@ type  owner  group  others
 Within each triplet, the three positions always represent, in fixed order: **read (r)**, **write (w)**, **execute (x)**. A `-` in any position means that permission is absent.
 
 So `-rwxr-xr--` means: **owner** (`alice`) has read, write, and execute; **group** (`developers`) has read and execute but not write; **others** have read only, no write, no execute.
+
+One more thing worth making explicit, since it trips people up: the kernel checks these three triplets **in a fixed order, and stops at the first one that applies to the requesting process** — it does not somehow combine all three:
+
+```
+   process (running as some UID/GID) requests access to a file
+
+            │
+            ▼
+   Is the requesting UID the file's OWNER?
+            │
+       yes ─┴─ no
+        │       │
+        ▼       ▼
+   use OWNER   Is the requesting process's GID (or a supplementary
+   bits ONLY    group, Chapter 8.4) the file's GROUP?
+   — stop            │
+   here          yes ─┴─ no
+                  │       │
+                  ▼       ▼
+             use GROUP   use OTHER bits
+             bits ONLY    ONLY — stop here
+             — stop here
+
+   This is why a root-owned file that's rwx------ (700) can still deny
+   YOU even if you're in a group that would otherwise have access —
+   if you're not the OWNER, owner bits are irrelevant to you entirely,
+   and the check moves straight to group, never "falling back."
+```
 
 ### 7.4 What r, w, x actually mean — and why directories are different
 
@@ -1540,11 +1328,61 @@ Read as: `<user or %group> <hosts>=(<run as user>:<run as group>) <commands>`. T
 
 This "pluggable" design is what lets an administrator, for example, add two-factor authentication to SSH logins, enforce password complexity rules, or set up account lockout after repeated failures — all by editing PAM configuration, without modifying `sshd` or `login` themselves. You'll see `/etc/pam.d/sshd` referenced again in Chapter 21.
 
+```
+   user runs `sudo`, or SSHes in, or logs in at a console
+                          │
+                          ▼
+              program calls into PAM, naming itself
+              (checks /etc/pam.d/sudo, /etc/pam.d/sshd,
+               /etc/pam.d/login — one config file per
+               PAM-aware SERVICE, not one global file)
+                          │
+                          ▼
+          PAM walks a STACK of modules for that service,
+          top to bottom — each can REQUIRE, REQUISITE,
+          SUFFICIENT, or merely OPTIONAL for the overall
+          decision (exact keyword per line in the config):
+
+          auth      required    pam_unix.so        (check password)
+          auth      required    pam_faillock.so      (lockout logic)
+          password  required    pam_pwquality.so       (complexity rules)
+                          │
+                          ▼
+              ALLOW  or  DENY  — returned to the calling program
+```
+
 A conceptual example: `/etc/pam.d/common-password` might include a module enforcing minimum password length and complexity; `/etc/pam.d/common-auth` might include `pam_tally2` or `pam_faillock` to lock an account after N failed login attempts — a defense-in-depth complement to the network-level brute-force protection you'll build with Fail2Ban in Chapter 23 (PAM protects local/console logins and any PAM-aware service; Fail2Ban protects at the network layer by watching logs and blocking source IPs).
 
 📝 **EXERCISE 9**: Run `sudo -l` on your lab system and read the output — understand exactly what you personally are and are not permitted to run. Open `/etc/sudoers` **using `visudo`** (never a plain editor) just to read the default structure (don't save changes unless you intend to). List the files under `/etc/pam.d/` with `ls /etc/pam.d/` and note that there's a file per PAM-aware service (`sshd`, `sudo`, `login`, etc.).
 
 ---
+
+### 🧪 Mini-Lab: End of Part III — "The shared directory puzzle"
+
+**Objective**: Combine permissions, ownership, users/groups, and sudo scoping into one coherent access-control scenario.
+
+**Scenario**: Two developers, `alice` and `bob`, need a shared project directory where either can create and edit files, but outsiders on the box should have no access at all — and a monitoring account needs to restart one specific service without full root.
+
+**Environment assumptions**: A lab VM where you have `sudo` access. Do **not** attempt this on a shared/production system.
+
+**Tasks**:
+1. Create two users, `alice` and `bob` (Chapter 8.5), and a group `devteam` containing both.
+2. Create `/srv/project`, owned by `root:devteam`, and set permissions so the group can read/write/traverse it but others have no access at all — then set the **SGID bit** (Chapter 7.8) so new files created inside automatically inherit the `devteam` group.
+3. As `alice` (`su - alice`), create a file inside `/srv/project`. Confirm (as yourself again) that the new file's group is `devteam` even though you didn't `chgrp` it manually.
+4. Using `visudo` (never a plain editor — Chapter 9.3), add a narrow rule granting a third user `NOPASSWD` access to run *only* `systemctl restart nginx` (or any installed service) as root — nothing broader.
+5. Verify with `sudo -l` as that third user that they can run exactly that one command and nothing else.
+
+**Hints**: If step 2's permissions don't behave as expected, use `namei -l /srv/project` (previewed here, fully covered in Chapter 28) to check every directory in the path, not just the final one.
+
+**Expected observations**: `ls -l /srv/project` should show `rwxrws---` (or similar) with the SGID `s` in the group execute position. Files `alice` creates should show group `devteam` without any manual `chgrp`.
+
+**Common mistakes**: Setting the SGID bit but forgetting `others` still needs zero permissions for the "outsiders have no access" requirement — a permissive `o+r` left over from a default `umask` is easy to miss.
+
+**Concepts reinforced**: Chapter 7 (permissions, SGID), Chapter 8 (users, groups), Chapter 9 (sudo, visudo, least privilege).
+---
+
+## Part IV — The Shell
+
 ## Chapter 10: The Shell, Bash Configuration, and Environment
 
 You've been using Bash since Chapter 1 without examining it closely. Now that you understand files, permissions, and users, you can understand *why* the shell behaves the way it does and how to configure it properly.
@@ -1731,6 +1569,95 @@ $ ./myscript.sh
 ```
 Note the `./` — this is *not* decorative. Recall Chapter 10's `$PATH`: bare command names are only resolved by searching `$PATH`, and your current directory is (correctly, for the security reasons discussed in 10.2) **not** normally in `$PATH`. `./myscript.sh` is an explicit relative path (Chapter 2.3), telling the shell exactly where to find the file rather than searching `$PATH` for it.
 
+### 12.1a The full shebang catalog: every variant you'll actually encounter
+
+The mechanic above (kernel reads the first line, hands the rest to that interpreter) is the same for every shebang — what changes is *which interpreter*, *how it's located*, and *how arguments after it are handled*. Getting this wrong is one of the most common sources of "works on my machine" script failures, so it's worth knowing the full landscape, not just `#!/bin/bash`.
+
+**Hardcoded interpreter paths** — the most common form, and the most fragile:
+```bash
+#!/bin/bash          # Bash, at its conventional path
+#!/bin/sh              # THE most misleading shebang in daily use — see below
+#!/bin/zsh               # Zsh
+#!/bin/dash                # Dash — a minimal, POSIX-focused shell, NOT Bash
+#!/bin/ksh                   # Korn shell
+#!/usr/bin/perl                # Perl
+#!/usr/bin/python3               # Python 3, at ITS conventional path
+#!/usr/bin/ruby                    # Ruby
+#!/usr/bin/awk -f                    # AWK — note the REQUIRED -f flag (12.1b)
+```
+
+🔐 **SECURITY / CORRECTNESS**: `#!/bin/sh` is not a shell in its own right — it's typically a **symlink** (Chapter 3.3) to whatever the distro considers its default POSIX-ish shell. On Debian/Ubuntu, `/bin/sh` → `dash`, **not** Bash. This means a script written and tested with Bash-specific syntax (arrays, `[[ ]]`, `local`, string manipulation like `${var//search/replace}`) but shebanged `#!/bin/sh` will run under `dash` when actually executed — and either fail outright or, worse, silently behave differently — even though it may have "worked" when you tested it by typing `bash script.sh` directly (which forces Bash regardless of the shebang). 🧭 **VERIFY**: run `ls -l /bin/sh` on your own system before assuming what it points to — the target varies by distro, and some systems (older Debian, some embedded builds) have used other minimal shells there historically.
+
+**The `env` trick — the portable form, and why it exists:**
+```bash
+#!/usr/bin/env bash
+#!/usr/bin/env python3
+#!/usr/bin/env node
+```
+A hardcoded path like `#!/usr/bin/python3` assumes Python 3 lives at exactly that path — true on most Linux distros, but not guaranteed (some systems, some manually-built interpreters, and virtual-environment setups put it elsewhere entirely). `#!/usr/bin/env python3` instead runs the small, near-universally-present `env` program, which does exactly what Chapter 10.2 taught you `$PATH` resolution does: searches `$PATH` for `python3` and execs whatever it finds first. This is more portable across systems — and, notably, it's *also* how a Python **virtual environment** gets picked up automatically: activating a venv prepends its own `bin/` directory to `$PATH`, so `#!/usr/bin/env python3` in an activated shell finds the venv's Python, not the system one, without the script needing to know anything about virtual environments at all.
+
+🔐 **SECURITY**: this same portability is a double-edged sword you already have the vocabulary for — recall the `$PATH`-hijacking warning from Chapter 10.2. A script shebanged `#!/usr/bin/env python3` is exactly as vulnerable to a malicious, earlier-in-`$PATH` file named `python3` as any bare command invocation is; a hardcoded absolute path (`#!/usr/bin/python3`) sidesteps that specific risk at the cost of portability. For a privileged script (run by root, via cron or a unit file), prefer the hardcoded, fully-qualified path for exactly the reason Chapter 10.2 gave for calling binaries by full path inside privileged scripts generally.
+
+### 12.1b Arguments on the shebang line, and the one-argument gotcha
+
+You can pass a flag to the interpreter directly on the shebang line:
+```bash
+#!/bin/bash -e
+#!/usr/bin/perl -w
+#!/usr/bin/awk -f
+```
+Here's the gotcha, and it's a real, historically well-known portability trap: on Linux, the kernel parses everything after the interpreter path on the shebang line as **at most one single argument** — it does **not** word-split multiple flags the way a shell would. `#!/usr/bin/env python3 -u` does **not** run `python3 -u script.py` the way you'd expect; it tries to find and execute a program whose name is literally `python3 -u` (as one string) — which fails, since no such file exists. 🧭 **VERIFY**: this specific one-argument behavior is a Linux-kernel characteristic, not a universal shebang standard — other Unix-like kernels have historically handled multi-argument shebang lines differently, so don't assume portability here even across Unix-like systems.
+
+The fix, on systems with a modern-enough `coreutils`, is `env`'s `-S` ("split") flag, which tells `env` itself to word-split the rest of the line into separate arguments before execing:
+```bash
+#!/usr/bin/env -S python3 -u
+```
+
+### 12.1c What happens with no shebang, or an invalid one
+
+If a file has no `#!` line at all and you try to execute it directly (`./script`), the `execve()` syscall (Chapter 1.2) fails, because the kernel has no idea how to run a plain-text file as a program. What happens next depends on **what launched it**: many shells, including Bash, specifically catch that failure and — as a long-standing compatibility fallback — retry running the file through `/bin/sh` themselves, which is why a shebang-less script sometimes appears to "just work" when run as `./script` from an interactive Bash session. 🧭 **VERIFY**: don't rely on this fallback — it's shell-dependent behavior, not a kernel guarantee, and running the exact same file via `sudo ./script`, from cron, or from a different shell entirely can behave differently or fail outright. Always write an explicit shebang; never depend on a fallback you haven't verified.
+
+An **invalid** shebang — a path that doesn't exist, isn't executable, or (12.1d) has been corrupted — produces a clear, specific error: `bash: ./script.sh: /bin/bahs: bad interpreter: No such file or directory` (note: this error names the *interpreter* path, not your script — that's your first clue it's a shebang problem, not a bug in the script's own logic).
+
+### 12.1d Two real-world shebang bugs worth recognizing on sight
+
+**CRLF line endings** — if a script was ever edited or saved on Windows (or by a tool defaulting to Windows line endings), its lines end in `\r\n` instead of Linux's plain `\n`. The shebang line then literally reads `#!/bin/bash\r` — the kernel tries to find an interpreter named `/bin/bash\r` (with a trailing carriage-return character baked into the path), fails, and you get exactly the "bad interpreter" error above, for a script that looks completely normal when you `cat` it. Diagnose with `file script.sh` (which will report `CRLF line terminators`) or `cat -A script.sh` (trailing `^M` before each newline is the giveaway); fix with `dos2unix script.sh` or `sed -i 's/\r$//' script.sh`.
+
+**A leading blank line or byte-order mark (BOM)** — the shebang **must** be the literal first two bytes of the file. Some editors (particularly on Windows) can prepend a UTF-8 BOM (three invisible bytes, `EF BB BF`) before the visible text — to you, the file still looks like it starts with `#!/bin/bash`, but the kernel sees three extra bytes first and doesn't recognize the `#!` magic number at all, silently falling back to whatever mechanism 12.1c describes instead of using your intended interpreter.
+
+```
+   WHAT YOU SEE                      WHAT THE KERNEL ACTUALLY READS
+
+   #!/bin/bash                        (BOM bytes, invisible)#!/bin/bash
+   echo "hi"                          echo "hi"
+   ─────────────                      ─────────────
+   looks completely normal            first two bytes are NOT "#!" —
+                                       shebang detection silently fails
+```
+
+### 12.1e Why SUID doesn't work on a shebang script (and shouldn't)
+
+This connects directly back to two things you already know: SUID from Chapter 7.8, and the symlink-race/TOCTOU warning from Chapter 3.3. If you `chmod u+s` a compiled binary, running it grants the process the file owner's privileges, exactly as Chapter 7.8 described. Try the same thing on a **shebang script**, and on Linux it generally has **no effect** — the kernel silently ignores the SUID bit for scripts.
+
+```
+   COMPILED SUID BINARY:                 SUID ON A SHEBANG SCRIPT:
+
+   kernel execs the binary               kernel opens script, reads shebang,
+   DIRECTLY — one atomic step,           THEN separately execs the INTERPRETER
+   owner's privilege applies             with the script's path as an argument
+   cleanly                                        │
+                                          TWO STEPS, with a gap between them —
+                                          an attacker can swap the script file
+                                          in that gap (the same TOCTOU pattern
+                                          from Chapter 3.3), tricking the
+                                          PRIVILEGED interpreter into running
+                                          different code than was checked
+```
+This is a **deliberate kernel security decision**, not a bug or oversight — the race condition it prevents is real and was historically exploited before kernels started ignoring SUID on interpreted scripts. 🧭 **VERIFY** on any system you administer: don't assume — `chmod u+s` a harmless test script, own it as another user, and confirm for yourself whether your specific kernel honors or ignores it, rather than trusting this description alone (behavior has, historically, differed across Unix-like systems and kernel configurations, even though modern Linux consistently ignores it). The practical, portable takeaway either way: **never rely on SUID for privilege elevation on a script** — Chapter 9's `sudo` with a narrowly-scoped rule is the correct tool for "let this script run with elevated privilege," precisely because it doesn't depend on this fragile mechanism at all.
+
+### 12.1f One more limit worth knowing: shebang line length
+
+The kernel only reads a limited number of bytes of the shebang line — historically 127 bytes on Linux (defined by a kernel constant, `BINPRM_BUF_SIZE`) — and silently truncates anything beyond that. This is rarely hit in practice (shebang lines are almost always short), but it's a real, if obscure, explanation for a shebang that mysteriously "stops working" after being edited to include a long list of interpreter flags or an unusually long path. 🧭 **VERIFY**: this exact limit is a kernel-version/build detail, not a fixed universal constant — if you ever suspect you've hit it, the fix is the same either way: shorten the shebang line, typically by moving extra flags into the script body itself (e.g., `set -e` as the script's first real line instead of `#!/bin/bash -e`) rather than relying on the shebang to carry them.
 ### 12.2 Variables and arguments
 
 ```bash
@@ -1836,11 +1763,157 @@ echo "$PATH" | tr ':' '\n' | while read -r dir; do
     fi
 done
 ```
-Every single line of this script uses a concept already taught in this book: `uname` (Chapter 28), `id` (Chapter 8), `sudo -l` (Chapter 9), `find -perm -4000` (Chapters 6 and 7), `ss` (Chapter 19), and a `$PATH`-splitting loop that directly demonstrates the PATH-hijacking risk from Chapter 10.2 by actually checking for it. This script is deliberately close to what real enumeration scripts (like LinPEAS, in spirit if not in scale) check for — you now understand *why* each check matters, not just that it exists.
+Every single line of this script uses a concept already taught in this book: `uname` (Chapter 30), `id` (Chapter 8), `sudo -l` (Chapter 9), `find -perm -4000` (Chapters 6 and 7), `ss` (Chapter 19), and a `$PATH`-splitting loop that directly demonstrates the PATH-hijacking risk from Chapter 10.2 by actually checking for it. This script is deliberately close to what real enumeration scripts (like LinPEAS, in spirit if not in scale) check for — you now understand *why* each check matters, not just that it exists.
 
 📝 **EXERCISE 12**: Type out `basic_enum.sh` yourself (don't copy-paste — typing builds muscle memory for syntax), `chmod +x` it, and run it on your lab VM. For each section of output, write one sentence explaining what a security analyst would look for and why, using what you learned in the referenced chapters.
 
+### 12.7 `set -e`, `set -u`, `set -o pipefail` — and their real limitations
+
+You'll frequently see scripts open with `set -e` (exit immediately if any command fails) and advice to "always add `set -e` to your scripts." This is a reasonable **default habit**, but it is not the safety net it's often presented as — understanding exactly where it does and doesn't apply will save you from scripts that either fail silently or fail in confusing places.
+
+```
+set -e            # exit immediately if a command returns non-zero...
+set -u             # ...treat unset variables as an ERROR instead of empty string
+set -o pipefail      # ...and make a PIPELINE fail if ANY stage fails, not just the last one
+```
+
+**Why all three together, and why `pipefail` matters specifically**: without `pipefail`, a pipeline's exit code (Chapter 4.4) is only the **last** command's — so `grep "pattern" missing_file.txt | wc -l` reports success (exit `0`, because `wc -l` succeeded and printed `0`) even though `grep` failed to find the file, silently hiding the real problem. `set -o pipefail` makes the whole pipeline fail if *any* stage does.
+
+**Where `set -e` does NOT save you** — every one of these is a real, common surprise:
+- A command inside an `if`, `while`, or `&&`/`||` condition is **exempt** — `if grep "x" file; then` will not trigger `-e` even if `grep` fails, because its exit status is being deliberately *tested*, not treated as an unconditional error.
+- A command that's part of a pipeline **before the last stage** is exempt *unless* `pipefail` is also set (above).
+- Functions called within conditions are exempt the same way commands are.
+- `set -e` does not catch a command that "succeeds" but produces wrong output — it only reacts to a non-zero exit code, which is a much narrower guarantee than "this line did what I meant."
+
+The practical takeaway: `set -euo pipefail` at the top of a script is a reasonable **starting default**, not a substitute for **explicit error handling** at the points that actually matter (checking a command's output, not just its exit code; validating input before using it, 12.10 below).
+
+### 12.8 Traps and cleanup: leaving things the way you found them
+
+A script that creates a temporary file, locks a resource, or changes system state should **clean up after itself even if it fails partway through** — including if the person running it hits `Ctrl+C` (Chapter 11.4's `SIGINT`). The **`trap`** builtin registers a command to run when a signal is received, or when the script exits for any reason:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+TMPFILE=$(mktemp)
+cleanup() {
+    rm -f "$TMPFILE"
+}
+trap cleanup EXIT          # runs on ANY exit: normal completion, error, or signal
+
+echo "Working with $TMPFILE..."
+some_command > "$TMPFILE"
+# ... more work ...
+# no matter how this script ends, cleanup() removes the temp file
+```
+`trap cleanup EXIT` is the single most valuable line in this whole section — registering cleanup against `EXIT` (a pseudo-signal Bash fires on any script termination, not a real kernel signal) guarantees your cleanup logic runs whether the script finishes normally, hits an error under `set -e`, or is killed with `Ctrl+C`. You can also trap specific signals directly (`trap cleanup SIGINT SIGTERM`) if you need different handling for an interrupt versus normal completion.
+
+### 12.9 Temporary files: `mktemp`, not a guessed filename
+
+Never hand-roll a "temporary" filename like `/tmp/myscript_temp.txt` — on a multi-user system (Chapter 8.1), a predictable temp filename in a world-writable directory (`/tmp`, Chapter 2.2) is both a **race condition** and a **symlink attack** risk (Chapter 3.3's TOCTOU warning applies directly): another user or process can pre-create that exact path, and depending on what your script does with it, that can mean data corruption, a privilege issue, or an attacker reading/redirecting data your script writes.
+
+```
+$ TMPFILE=$(mktemp)              # creates a uniquely-named, securely-permissioned temp FILE, prints its path
+$ TMPDIR_PATH=$(mktemp -d)         # same, but a temp DIRECTORY
+```
+`mktemp` creates the file **atomically** with a random, unpredictable name and restrictive permissions (owner-only by default), closing exactly the race-condition/symlink-attack gap a guessed filename opens. Combine with `trap` (12.8) so it's always cleaned up:
+```bash
+TMPFILE=$(mktemp)
+trap 'rm -f "$TMPFILE"' EXIT
+```
+
+### 12.10 Input validation and dependency checks
+
+A script that assumes its arguments, environment, and required tools are all present and correct will fail confusingly, or — worse — do the wrong thing silently. Two habits fix most of this:
+
+**Check required commands exist before using them:**
+```bash
+require_cmd() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        echo "Error: required command '$1' not found. Install it and re-run." >&2
+        exit 1
+    fi
+}
+require_cmd jq
+require_cmd curl
+```
+`command -v` (Chapter 10.2's `$PATH` resolution, used here as a check rather than an execution) reports whether a command would resolve, without running it — the standard, portable way to verify a dependency is available before your script depends on it mid-run.
+
+**Validate arguments and input before acting on them:**
+```bash
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 <target_ip> <port>" >&2
+    exit 1
+fi
+
+TARGET="$1"
+PORT="$2"
+
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo "Error: port must be a number between 1 and 65535" >&2
+    exit 1
+fi
+```
+This matters more than it looks in a security-tooling context specifically: a script that builds a shell command from an **unvalidated argument** (a hostname, a filename, a search pattern someone else supplies) can be manipulated into running something other than what you intended — the scripting-level version of the injection risks covered conceptually in Chapter 11.2. Validating the *shape* of input (is it a number? does it match an expected pattern?) before using it is cheap insurance.
+
+### 12.11 Arrays: handling lists of things properly
+
+Chapter 12.2 covered simple variables holding a single value. Bash also supports **arrays** — genuinely necessary once a script needs to hold a *list* of items (filenames, hosts, arguments) rather than one value, and far safer than the common anti-pattern of jamming a list into one space-separated string:
+
+```bash
+hosts=("192.168.1.10" "192.168.1.20" "192.168.1.30")
+
+echo "${hosts[0]}"              # first element: 192.168.1.10
+echo "${hosts[@]}"                # ALL elements, each as a SEPARATE word (safe with spaces in values)
+echo "${#hosts[@]}"                 # number of elements: 3
+
+for host in "${hosts[@]}"; do
+    echo "Checking $host..."
+done
+
+hosts+=("192.168.1.40")               # append an element
+```
+**Why `"${hosts[@]}"` (quoted, with `@`) specifically**: this is the array equivalent of Chapter 11.2's "always double-quote `\"$@\"`" advice — `"${hosts[@]}"` expands each array element as its own properly-quoted word, correctly preserving any spaces *within* a single element. The unquoted or `*`-based forms reintroduce exactly the word-splitting bugs Chapter 11.2 warned about, just at the array level instead of the single-variable level.
+
+### 12.12 ShellCheck: a static analyzer for the mistakes above
+
+Every pitfall in this chapter and Chapter 11 — unquoted variables, unvalidated input, misunderstood `set -e` behavior, `[` vs `[[` mistakes — is exactly the class of bug **ShellCheck** is built to catch automatically, before you ever run the script:
+```
+$ shellcheck myscript.sh
+```
+It reports specific, numbered issues (e.g., `SC2086: Double quote to prevent globbing and word splitting`) with a plain-language explanation of each one and a link to further detail. It's available as a package on most distros (`apt install shellcheck` / equivalent, Chapter 15) and as an online tool, and many editors (including vim, via a plugin) can run it live as you type.
+
+🔐 **SECURITY**: Running ShellCheck against any script you're about to run with elevated privilege (a `sudo`-invoked script, a root cron job, anything touching `/etc`) is a fast, genuinely high-value habit — most of the classic shell-scripting bugs that turn into real incidents (an unquoted variable expanding into multiple unintended arguments to `rm`, an unvalidated input reaching a command) are exactly what it flags. Treat a clean ShellCheck pass as a minimum bar for any script that runs unattended or with privilege, not a replacement for the reasoning in this chapter.
+
+📝 **EXERCISE 12a**: Take the `basic_enum.sh` script from Exercise 12 and run `shellcheck` against it — note what it flags, if anything. Then deliberately introduce one of the bugs this section warned about (remove quotes around a variable that could contain a space, or use a guessed `/tmp/` filename instead of `mktemp`), re-run ShellCheck, and confirm it catches the exact problem you just introduced. *Expected observation*: ShellCheck should flag the unquoted variable with an `SC2086`-class warning. *Common mistake*: assuming a script "works" because it ran without visible errors on your test data — the bugs in this section (unquoted expansion, missing validation) often only manifest with specific inputs (filenames with spaces, unexpected argument counts) you may not have tested.
+
 ---
+
+### 🧪 Mini-Lab: End of Part IV — "Building a defensible enumeration script"
+
+**Objective**: Apply shell configuration, expansion/quoting discipline, and robust scripting practices to build one small, genuinely safe tool.
+
+**Scenario**: You want a reusable script that reports basic host information for any lab box you sit down at, without breaking on edge cases or leaving temp files behind.
+
+**Environment assumptions**: Any Linux system with Bash; ShellCheck installed if possible (`apt install shellcheck` or equivalent, Chapter 15).
+
+**Tasks**:
+1. Write `hostcheck.sh` with a correct shebang (Chapter 12.1), using `set -euo pipefail` (Chapter 12.7) at the top.
+2. Use `require_cmd`-style checks (Chapter 12.10) to confirm `ss` and `id` are available before using them.
+3. Use an **array** (Chapter 12.11) to hold a list of "interesting" paths to check (e.g., `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`), and loop over it printing each path's permissions with `ls -l`.
+4. Create a temp file with `mktemp` (Chapter 12.9) to hold your output, and register a `trap` (Chapter 12.8) to remove it on exit — but also `cat` it to the screen before exiting normally, via `tee` (Chapter 4.7).
+5. Run `shellcheck hostcheck.sh` and resolve every warning it reports.
+
+**Hints**: If `set -e` causes the script to exit somewhere confusing, re-read Chapter 12.7's list of exemptions (conditions, non-final pipeline stages) before assuming the tool is broken.
+
+**Expected observations**: A clean ShellCheck run with zero warnings. The temp file should not exist after the script exits, whether it finished normally or you interrupted it with `Ctrl+C` partway through (test both).
+
+**Common mistakes**: Forgetting to quote array expansions (`"${paths[@]}"`, not `${paths[@]}`) — ShellCheck will catch this, but predict it yourself first.
+
+**Concepts reinforced**: Chapter 10 (shell environment), Chapter 11 (quoting, signals), Chapter 12 (robust scripting practices).
+---
+
+## Part V — The Running System
 
 ## Chapter 13: The Boot Process and GRUB
 
@@ -1940,6 +2013,25 @@ Processes exist in a **tree**: every process (except the very first) has a **par
 Processes are created via the `fork()` syscall (Chapter 1.2) — a process duplicates itself, and the duplicate ("child") typically then calls `exec()` to replace its own memory with a different program's code. This fork-then-exec pattern is *how* your shell launches every command you type.
 
 ```
+   You type "grep pattern file.txt" and press Enter:
+
+   ┌─────────────┐  fork()   ┌─────────────┐  exec("grep",...) ┌─────────────┐
+   │    bash     │ ────────► │  bash CLONE  │ ─────────────────►│    grep     │
+   │  (PID 1000) │           │ (new PID,    │   memory replaced   │ (SAME PID  │
+   │             │           │  identical    │   with grep's code   │  as the    │
+   │  keeps      │           │  copy of      │                       │  clone —   │
+   │  running,   │           │  bash)        │                       │  exec does │
+   │  waits for  │           └─────────────┘                       │  NOT create │
+   │  grep to    │                                                  │  a new PID) │
+   │  finish     │◄─────────────────── grep exits, bash resumes ────┴─────────────┘
+   └─────────────┘
+
+   fork()  = "clone myself into a new process"      (Chapter 1.2 syscall)
+   exec()  = "replace THIS process's code in-place"   (same PID, new program)
+   Together: the ONLY way a normal process creates another running program.
+```
+
+```
                           PID 1: systemd
                           (started directly by the kernel, Chapter 13.5)
                                    │
@@ -1979,7 +2071,7 @@ Key columns in `ps aux` output:
 - **`R`** — Running (actively executing on a CPU, or ready to).
 - **`S`** — Sleeping (waiting for an event, e.g., waiting for input — the vast majority of processes at any given instant are here).
 - **`D`** — Uninterruptible sleep, usually waiting on I/O (disk); a process stuck here for a long time can indicate a hardware/driver problem.
-- **`Z`** — **Zombie**: the process has *finished* executing, but its parent hasn't yet collected ("reaped") its exit status via a `wait()` syscall, so the kernel keeps a minimal record (just the PID and exit code) around. A zombie uses essentially no resources and will be cleaned up once the parent reaps it (or the parent itself exits, at which point PID 1/systemd adopts and reaps it) — a large accumulation of zombies usually indicates a bug in the parent process's cleanup logic, not a security issue by itself.
+- **`Z`** — **Zombie**: the process has *finished* executing, but its parent hasn't yet collected ("reaped") its exit status via a `wait()` syscall, so the kernel keeps a minimal record (just the PID and exit code) around. A zombie uses essentially no resources and will be cleaned up once the parent reaps it (or the parent itself exits, at which point PID 1 — systemd on most modern distros, otherwise whatever init system is running — adopts and reaps it) — a large accumulation of zombies usually indicates a bug in the parent process's cleanup logic, not a security issue by itself.
 - **`T`** — Stopped/suspended (e.g., via `SIGSTOP` or `Ctrl+Z`, Chapter 11.4).
 
 **`htop`** is an interactive, full-screen, real-time alternative to `ps` — sortable columns (press `F6`), a live CPU/memory graph at the top, and the ability to send signals to a selected process directly from the interface (`F9`). It's not installed by default on every distro (`sudo apt install htop` / equivalent) but is one of the first tools worth installing on any box you'll be working on for a while, precisely because it turns "what is this system doing right now" from a series of `ps` snapshots into a live, navigable view.
@@ -1991,6 +2083,25 @@ Key columns in `ps aux` output:
 **`systemd`** is the **init system** used by most modern major distros (Debian, Ubuntu, Fedora, RHEL, Arch) — the very first user-space process (PID 1), started directly by the kernel at boot, and the ultimate ancestor of every other process. Its job goes well beyond just "start once at boot": it manages **services** (background programs, called **daemons**, that run persistently — web servers, SSH servers, databases, etc.) throughout the system's entire uptime: starting them, restarting them if they crash, managing dependencies between them (e.g., "don't start the web server until networking is up"), and more.
 
 A **daemon** is simply a process designed to run in the background, typically with no controlling terminal, usually started at boot and running continuously (the SSH server, `sshd`, and web servers like `nginx` or `apache2` are daemons).
+
+```
+   systemd organizes startup around UNITS (services, targets, timers, mounts...)
+   linked by DEPENDENCIES — a service can require another to be up first:
+
+        network.target  ──required by──►  sshd.service
+              ▲                                 ▲
+              │                                 │  (this book's earlier examples,
+        NetworkManager.service                   Chapter 13.5's "systemd takes
+        (or equivalent)                           over from here" now made concrete)
+
+        multi-user.target  ◄──"WantedBy" (Chapter 14.5)── myapp.service
+
+   A TARGET (like multi-user.target or graphical.target) is systemd's rough
+   equivalent of the old "runlevel" concept — a named collection of units
+   that should be active for the system to be considered "up" at that stage.
+   `systemctl list-dependencies <unit>` shows this graph for any real unit
+   on your system — 🧭 VERIFY by running it against sshd.service or similar.
+```
 
 ### 14.4 `systemctl`: controlling services
 
@@ -2116,6 +2227,55 @@ Adding an external repository, or piping a downloaded script straight into a she
 
 📝 **EXERCISE 15**: Determine your distro's package family (Chapter 1.4/27), run the "refresh index" command for it, then search for and read the description of the `nmap`, `tcpdump`, and `wireshark` packages (don't necessarily install all of them) — you'll use `tcpdump` in Chapter 19.
 
+### 15.6 Repository trust and GPG signing: why `apt update` doesn't just trust the network
+
+Chapter 15.5 flagged the risk of adding untrusted repositories in general terms. Here's the mechanism that makes *official* repositories trustworthy in the first place, and what actually breaks if you bypass it.
+
+```
+   package repository publishes:  package.deb  +  a SIGNATURE over its metadata,
+                                                    made with the repo's PRIVATE
+                                                    signing key (Chapter 21.1's
+                                                    key-pair concept, applied here)
+                                        │
+                                        ▼
+   your system already has the repo's PUBLIC key, in its trusted keyring
+                                        │
+        apt update / dnf check-update  ▼
+   package index downloaded  ──►  SIGNATURE VERIFIED against the public key
+                                        │
+                              valid?  ──┴──  invalid or missing?
+                                │                    │
+                                ▼                    ▼
+                        proceed normally      apt/dnf REFUSES by default —
+                                               "this repository is not signed"
+```
+This is precisely why apt/dnf refuse to install from an unsigned or improperly-signed repository by default: it's not bureaucracy, it's the same tamper-detection/authenticity property behind SSH host keys (Chapter 21.1) and TLS certificates, applied to software distribution — without it, anyone able to intercept or spoof the download (a compromised mirror, a hostile network) could substitute malicious packages with no way for `apt`/`dnf` to notice.
+
+**Managing trusted keys (Debian/Ubuntu-family)**: modern versions store trusted repository keys as individual files under `/etc/apt/trusted.gpg.d/` or `/etc/apt/keyrings/` (the older, now-deprecated approach used a single shared `apt-key` keyring — you may still see `apt-key` referenced in older tutorials; 🧭 **VERIFY** which approach your distro's current documentation recommends, since this has changed across recent releases). Adding a third-party repository properly means importing *that repo's specific* public key into one of these locations — never disabling signature verification wholesale as a shortcut.
+
+⚠️ **DANGER**: Flags like `apt install --allow-unauthenticated` or `dnf install --nogpgcheck` **disable exactly the tamper-detection described above** for that operation. They exist for specific, narrow situations (an internal/offline repository you've verified through another channel) — using them routinely to "make an error go away" defeats the entire trust model this section describes, and is a real, common way that supply-chain compromises succeed.
+
+### 15.7 Verifying installed package integrity
+
+Trust at install time (15.6) doesn't guarantee a file hasn't been modified **since** installation — that's a separate, ongoing question, closely related to the file-integrity concepts in Chapter 29.2.
+
+```
+$ dpkg -V openssh-server        # Debian/Ubuntu-family: verify installed files against the package database
+$ rpm -V openssh-server          # Red Hat-family equivalent
+```
+Output lists any file whose current state (checksum, permissions, ownership) **doesn't match** what the package originally installed — an empty result means everything matches. A changed configuration file is often expected (you edited it deliberately, Chapter 20.4); a changed **binary** under `/usr/bin` or `/usr/sbin` with no legitimate explanation is a serious finding, directly connecting to the "why is a binary in the wrong state" instinct from Chapter 2.2 and the FIM concept in Chapter 29.2 — package-database verification is effectively a **built-in, free baseline** for exactly that kind of check, requiring no separate tool (AIDE/Tripwire) if you just need to check packaged files specifically.
+
+🔐 **SECURITY**: `dpkg -V $(dpkg -l | grep ^ii | awk '{print $2}')` (or the `rpm -Va` equivalent, which checks *every* installed package at once) is a genuinely useful quick system-integrity sweep during an investigation — it won't catch anything outside the package database (a dropped file in `/tmp`, a modified script that was never part of a package), but it's a fast first pass across everything that *is* packaged.
+
+### 15.8 Supply-chain awareness beyond the repository
+
+Signature verification (15.6) protects the **channel** from your trusted repository to your machine — it says nothing about whether the *package itself*, as published, is trustworthy. A few realities worth holding onto as a security student, not just a checklist:
+
+- **A properly signed package can still be malicious** if the *publisher's* account, build pipeline, or signing key was itself compromised upstream — real incidents have involved exactly this (a legitimate, signed package updated with malicious code after an attacker gained access to the maintainer's credentials or build infrastructure).
+- **Third-party repositories and PPAs** extend trust to whoever controls that repository, not just to the software itself — the same caution from Chapter 15.5 applies to *every* additional repository you add, cumulatively; more trusted repositories means more parties who could, individually, push a malicious update to your system with normal-looking `apt upgrade` behavior.
+- **Language-specific package managers** (`pip`, `npm`, `cargo` — outside this book's Linux-package-manager scope, but worth naming) generally have **weaker** default signing/verification guarantees than a mature Linux distro's repository system, and are an increasingly common real-world supply-chain attack surface precisely because of that gap.
+
+🧭 **VERIFY**: before adding any third-party repository, check that it's signed at all (15.6), consider how actively and by whom it's maintained, and prefer official distro repositories or well-established, widely-audited sources whenever the software you need is available there — the convenience of one extra repository is a permanent, ongoing trust decision, not a one-time install choice.
 ---
 
 ## Chapter 16: Disks, Mounts, /proc, and /sys
@@ -2232,6 +2392,33 @@ Flag meanings: `-c` create, `-x` extract, `-t` list/test, `-v` verbose (print ea
 📝 **EXERCISE 17**: Create a small directory with a few files, archive and compress it with `tar -czvf`, then use `tar -tvf` to inspect the contents *without* extracting, and finally extract it into a fresh, empty directory to confirm structure and permissions were preserved.
 
 ---
+
+### 🧪 Mini-Lab: End of Part V — "The service that won't start"
+
+**Objective**: Combine boot/service knowledge, package management, and disk awareness into a realistic "why isn't this working" scenario — a lightweight preview of Chapter 28's full troubleshooting methodology.
+
+**Scenario**: A service you rely on (pick something installable and harmless, e.g. `nginx` or `apache2`) has been deliberately broken, and you need to bring it back using only what Part V has taught so far.
+
+**Environment assumptions**: A lab VM with `sudo` access where you're comfortable installing and removing a small package.
+
+**Tasks**:
+1. Install a simple service (e.g., `sudo apt install nginx`), confirm it's running with `systemctl status`, and browse to it locally with `curl localhost` to confirm it works.
+2. Deliberately break it in ONE way of your choosing, without telling yourself which: fill its data directory's disk quota artificially (or simulate with `df`/`du` reasoning instead of actually filling a disk), corrupt its unit file, or `systemctl stop` and `disable` it.
+3. Using only `systemctl status`, `journalctl -u <service>`, `df -h`, and `du -sh`, diagnose what's wrong — write down your reasoning *before* fixing it.
+4. Fix the issue and confirm with `systemctl status` and `curl localhost` again.
+5. Archive the service's log directory with `tar -czvf` (Chapter 17) before you finish, as if preserving evidence.
+
+**Hints**: `journalctl -u <service> --since "10 min ago"` narrows the log noise to exactly the window you care about.
+
+**Expected observations**: `systemctl status` should transition from a `failed`/`inactive` state back to `active (running)`, and `curl localhost` should succeed only after the real fix — not before.
+
+**Common mistakes**: Fixing the *symptom* (e.g., just running `systemctl start` repeatedly) without identifying the *underlying cause*, only to have it fail again a few minutes later on some systems (e.g., a disk-space issue that keeps recurring).
+
+**Concepts reinforced**: Chapter 13 (boot/services foundation), Chapter 14 (systemd), Chapter 15 (packages), Chapter 16 (disk usage), Chapter 17 (archiving).
+---
+
+## Part VI — Networking
+
 ## Chapter 18: Networking Fundamentals
 
 Everything so far has been about a single machine. Now: how Linux machines talk to each other — the conceptual foundation every later networking/security chapter builds on.
@@ -2332,6 +2519,117 @@ The `default` route (also called the **default gateway**) is where packets go wh
 🔐 **SECURITY**: DNS is a common target and tool in both attack and defense: **DNS exfiltration** hides stolen data inside seemingly-normal DNS queries to evade network monitoring that watches other protocols more closely; **DNS spoofing/cache poisoning** attacks try to make a resolver return a malicious IP for a legitimate domain; and defenders commonly monitor DNS query logs for connections to known-malicious domains as an early indicator of compromise, since malware frequently uses DNS for command-and-control lookups even when other traffic is encrypted.
 
 📝 **EXERCISE 18**: Run `ip addr show` and identify your machine's own IP address, its CIDR prefix, and which range from 18.1 it falls into (private or not). Run `ip route show` and identify your default gateway. If you have two machines on the same local network, try pinging one from the other by IP (formally covered next chapter) — you should already understand *why* it works based on this chapter alone.
+
+### 18.7 ARP and the neighbor table: how a local delivery actually happens
+
+Chapter 18.1–18.2 separated IP addresses (logical, routable) from MAC addresses (hardware, link-local). But when your machine actually sends a packet to another host on the **same local network segment**, it has to wrap that packet in an Ethernet frame addressed to a specific **MAC address** — and it usually only knows the destination's *IP* address. **ARP (Address Resolution Protocol)** is what bridges this gap on IPv4 networks:
+
+```
+  Your machine wants to reach 192.168.1.50 (same subnet, no gateway needed):
+
+  1. "Who has 192.168.1.50? Tell 192.168.1.10"   ──► broadcast to EVERYONE
+                                                       on the local segment
+
+  2. "192.168.1.50 is at aa:bb:cc:dd:ee:ff"       ◄── only 192.168.1.50 replies
+
+  3. Kernel CACHES this IP→MAC mapping in the NEIGHBOR TABLE
+     (the modern name; you'll also see it called the "ARP table" or "ARP cache" —
+      same thing, `arp` is the legacy tool name, `ip neigh` is the current one)
+```
+```
+$ ip neigh show
+192.168.1.1 dev eth0 lladdr aa:bb:cc:00:00:01 REACHABLE
+192.168.1.50 dev eth0 lladdr aa:bb:cc:dd:ee:ff STALE
+```
+🧭 **VERIFY**: entries age out and re-resolve automatically; a `STALE` or missing entry for a host you expect to be up is not necessarily a problem — try `ping` (Chapter 19.1) first, which will trigger fresh ARP resolution as a side effect, then re-check `ip neigh show`.
+
+🔐 **SECURITY**: ARP has no authentication built in — anything on the local segment can claim to own any IP address. **ARP spoofing** (a host sending unsolicited "I am 192.168.1.1" replies) is a classic local-network attack used for man-in-the-middle positioning; on the defensive side, an admin investigating a suspected local MITM checks `ip neigh show` for **duplicate or unexpectedly-changing MAC addresses** claiming the same IP (e.g., the gateway's MAC suddenly changing with no corresponding hardware change) as a concrete indicator.
+
+### 18.8 The DNS resolution chain, in depth
+
+Chapter 18.6 introduced DNS as "translates names to IPs." In practice, a single name lookup on a Linux machine passes through **several configurable layers in a defined order**, and knowing that order is what lets you actually troubleshoot a "wrong IP" or "can't resolve" problem instead of guessing.
+
+```
+   application asks: "what is example.com?"
+            │
+            ▼
+   /etc/nsswitch.conf   ──► defines the ORDER of sources to check
+   (line: "hosts: files dns")     (this exact line varies by distro/config —
+            │                      🧭 VERIFY: cat /etc/nsswitch.conf on your system)
+            ▼
+   1. /etc/hosts   ──► static, manual IP↔name entries, checked FIRST by default
+      (a line here for example.com SHORT-CIRCUITS everything below it —
+       classic troubleshooting trap: "why is DNS not working" when the
+       real answer is a stale /etc/hosts entry)
+            │  (no match)
+            ▼
+   2. DNS resolver  ──► either queries a server DIRECTLY per /etc/resolv.conf,
+                          OR hands off to a local resolver DAEMON — which one
+                          depends on your system (below)
+```
+
+**`/etc/hosts`** — a plain-text file mapping hostnames directly to IP addresses, checked before any network DNS query on most default configurations:
+```
+127.0.0.1       localhost
+192.168.1.20    internal-server.lab
+```
+Adding a line here is a legitimate way to override DNS for testing (e.g., pointing a hostname at a lab server before real DNS records exist) — and, on the defensive side, a **modified `/etc/hosts` file is a known, simple persistence/redirection technique**: malware or an attacker with write access can silently redirect a legitimate hostname (a banking domain, an update server, a security vendor's domain) to a malicious IP, entirely bypassing DNS. Checking `/etc/hosts` for unexpected entries is a standard, fast IR step (Chapter 24.5).
+
+**`/etc/resolv.conf`** — traditionally, the file listing which DNS server(s) to actually query and in what order:
+```
+nameserver 8.8.8.8
+nameserver 1.1.1.1
+search lab.internal
+```
+🧭 **VERIFY — this file is frequently NOT hand-edited on modern systems**, and its content can be misleading if you don't know what's managing it:
+- On many current distros, `/etc/resolv.conf` is a **symlink** (Chapter 3.3) managed by **`systemd-resolved`**, pointing at `127.0.0.53` or `127.0.0.1` — a **local stub resolver** running on the machine itself, which then does the real upstream querying, caching, and (optionally) DNSSEC validation. Check with `resolvectl status` (or the older `systemd-resolve --status`) to see the *actual* upstream servers in use, since `/etc/resolv.conf` alone may just show the local stub.
+- On systems using **NetworkManager**, resolver configuration is often generated dynamically per active connection and written into `/etc/resolv.conf` (or handed to `systemd-resolved`) automatically — hand-editing it may be **overwritten** the next time the network connection changes.
+- On simpler/server/minimal systems, `/etc/resolv.conf` may genuinely be the direct, static configuration — no intermediate daemon at all.
+
+```
+   THREE POSSIBLE ARCHITECTURES YOU MAY FIND — check before assuming:
+
+   A) direct:       app ──► /etc/resolv.conf's servers ──► internet
+   B) systemd-resolved:  app ──► 127.0.0.53 (stub) ──► systemd-resolved
+                                                          ──► real upstream servers
+                                                          (resolvectl status to see them)
+   C) NetworkManager-managed: NM writes/regenerates resolv.conf (or feeds
+      systemd-resolved) per active connection — hand-edits may not persist
+```
+
+🧭 **VERIFY workflow for "DNS isn't working"**:
+```
+$ cat /etc/nsswitch.conf | grep hosts        # confirm the lookup order
+$ cat /etc/hosts                              # rule out a static override
+$ resolvectl status 2>/dev/null || cat /etc/resolv.conf   # find the REAL upstream server(s)
+$ dig example.com                              # does a direct query work at all? (Chapter 19.3)
+$ dig @8.8.8.8 example.com                       # bypass your configured resolver entirely — isolates whether the PROBLEM is your resolver config or the network path
+```
+
+### 18.9 A brief note on IPv6
+
+Every address discussed so far has been **IPv4** (32-bit, dotted-decimal). **IPv6** is the newer addressing scheme, using 128-bit addresses written in hexadecimal groups separated by colons, e.g. `2001:0db8:0000:0000:0000:ff00:0042:8329` — commonly abbreviated by dropping leading zeros and collapsing one run of consecutive all-zero groups with `::` (e.g., `2001:db8::ff00:42:8329`). Most current Linux systems run **dual-stack** — both IPv4 and IPv6 simultaneously — and the tools in this book generally support both directly: `ip -6 addr show` (IPv6-only view), `ping6` or `ping -6`, `ss -6`.
+
+A few IPv6-specific things worth recognizing on sight:
+- `::1` is IPv6's loopback address — the equivalent of IPv4's `127.0.0.1`.
+- `fe80::/10` addresses are **link-local** — automatically assigned, valid only on the local segment, never routed — roughly analogous in *scope* (not mechanism) to the private-range idea from Chapter 18.1.
+- IPv6 has no broadcast; ARP's role (18.7) is filled by **NDP (Neighbor Discovery Protocol)** instead — conceptually the same job (resolving an IP to a link-layer address), different protocol.
+
+🧭 **VERIFY**: don't assume IPv6 is absent just because you haven't configured it — run `ip -6 addr show` and `ss -6 -tulnp` on any system you're assessing; a service unintentionally listening on an IPv6 wildcard address (18.10) while you've only firewalled IPv4 is a real, easy-to-miss exposure.
+
+### 18.10 Wildcard binding and verifying what's actually exposed
+
+Chapter 19.4 will show `ss -tulnp` output like `0.0.0.0:22` and explain that as "every interface." Made precise: `0.0.0.0` is IPv4's **wildcard address** — telling the kernel "accept connections arriving on *any* of this machine's IPv4 addresses/interfaces," not a real, individually-addressable host. Its IPv6 equivalent is `:::` (or written as `[::]`) — the IPv6 wildcard, which on many systems' default configuration **also accepts incoming IPv4 connections** unless the service or the kernel is explicitly configured otherwise (a dual-stack socket behavior, controlled by the `IPV6_V6ONLY` socket option — most services leave this at the system default, and that default itself is distro/kernel-configurable via `net.ipv6.bindv6only`). The practical consequence: a service you believe is "only listening on IPv6" may still be reachable over IPv4 — **verify, don't assume**.
+
+```
+     0.0.0.0:22        =  every IPv4 interface/address on this machine
+     127.0.0.1:3306    =  loopback ONLY — this machine, IPv4, nothing else
+     [::]:22             =  every IPv6 interface — and possibly IPv4 too,
+                            depending on bindv6only (verify per-service)
+     [::1]:3306           =  loopback ONLY — this machine, IPv6, nothing else
+```
+
+🧭 **VERIFY — after any change that's supposed to restrict or expose a service** (editing a config's `listen` / `bind` directive, changing a firewall rule, Chapter 22), don't trust the config file alone — **re-run `ss -tulnp` and firewall status and confirm the actual runtime state matches what you intended**. A service can silently ignore a bind-address change until restarted; a firewall rule can be added to the wrong chain or table. Verification after the fact — not just making the change — is the habit that catches both.
 
 ---
 
@@ -2502,6 +2800,34 @@ This forces that specific command's connections through the configured proxy cha
 📝 **EXERCISE 20**: On a lab system, install Tor, start the service, and confirm the local SOCKS proxy is listening with a tool you already know: `ss -tulnp | grep 9050` (Chapters 6.1 and 20.4 combined). If comfortable, install `proxychains`, configure it to point at that local Tor SOCKS proxy, and run `proxychains curl https://check.torproject.org` — a page specifically designed to tell you whether your connection is arriving via the Tor network.
 
 ---
+
+### 🧪 Mini-Lab: End of Part VI — "Fingerprint your own network stack"
+
+**Objective**: Combine networking fundamentals with the investigation toolkit to build a complete, verified picture of exactly how your lab machine reaches the network — including where DNS answers are actually coming from.
+
+**Scenario**: You're handed an unfamiliar lab VM and asked to document its network configuration before doing anything else to it — a realistic first step on any new box.
+
+**Environment assumptions**: Any lab VM with normal (non-air-gapped) network access; `sudo` needed for `tcpdump`.
+
+**Tasks**:
+1. Record the machine's IP address(es), CIDR prefix, and default gateway using `ip addr show` and `ip route show`.
+2. Determine whether the machine is dual-stack (has a working IPv6 address) using `ip -6 addr show`.
+3. Determine which DNS resolution architecture (18.8) the machine uses — direct `/etc/resolv.conf`, `systemd-resolved`, or NetworkManager-managed — and identify the *actual* upstream DNS server(s) in use, not just what `/etc/resolv.conf` shows at a glance.
+4. Check `/etc/hosts` for any static entries that would override DNS for a hostname you're about to test.
+5. Run `dig` for a real hostname, then `dig @8.8.8.8` for the same hostname, and confirm both return a consistent answer (Chapter 18.8's isolation technique).
+6. Capture 10 packets with `tcpdump` while running `curl` against a website, and identify the TCP handshake in the output.
+
+**Hints**: If `resolvectl status` errors with "command not found," that's itself informative — it tells you `systemd-resolved` likely isn't the architecture in use on this box; fall back to reading `/etc/resolv.conf` directly.
+
+**Expected observations**: The two `dig` queries in step 5 should agree — if they don't, you've found a real, worth-investigating discrepancy between your configured resolver and a known-good public one.
+
+**Common mistakes**: Assuming `/etc/resolv.conf`'s contents are the whole story without checking whether it's a symlink to a stub resolver (Chapter 18.8) — a very common, easy-to-miss detail.
+
+**Concepts reinforced**: Chapter 18 (networking fundamentals, ARP, DNS chain, IPv6), Chapter 19 (investigation tools).
+---
+
+## Part VII — Remote Access and Perimeter Defense
+
 ## Chapter 21: SSH and SSH Security
 
 You now understand networking, ports, and process/service management deeply enough to properly understand SSH — not just how to run it, but why its security model works the way it does.
@@ -2725,6 +3051,34 @@ $ sudo fail2ban-client set sshd unbanip 203.0.113.5   # manually unban a specifi
 📝 **EXERCISE 23**: On a lab VM, install Fail2Ban, configure a `jail.local` for `sshd` with a low `maxretry` (e.g., 3) for testing purposes, restart the service, and — from a **second** machine or a different terminal session (never risk your only access route) — deliberately fail SSH login 3+ times to trigger a ban. Confirm with `fail2ban-client status sshd`, then unban yourself with the command above.
 
 ---
+
+### 🧪 Mini-Lab: End of Part VII — "Harden a box end to end"
+
+**Objective**: Combine SSH hardening, firewall configuration, and brute-force protection into one realistic hardening pass — in the correct order, with verification after every step.
+
+**Scenario**: You've been handed a freshly provisioned lab VM with default SSH settings and no firewall, and asked to bring it to a reasonable security baseline before anyone else connects to it.
+
+**Environment assumptions**: A lab VM you can reach via SSH, ideally from a **second** terminal/session you keep open throughout (per the ⚠️ DANGER warnings in Chapter 21 and 22 — never lock out your only session).
+
+**Tasks**:
+1. Generate an SSH key pair, install the public key via `ssh-copy-id`, and confirm key-based login works **before** touching any other setting.
+2. Edit `sshd_config`: set `PermitRootLogin no`, `PasswordAuthentication no`, and `AllowUsers` to only the account(s) that need access. Validate with `sudo sshd -t` before restarting.
+3. Configure UFW: default-deny incoming, explicitly allow SSH **first**, then enable it. Verify your existing session survives.
+4. Install and configure Fail2Ban's `sshd` jail with a low `maxretry` for testing. Restart the service.
+5. From your second session, deliberately fail SSH login enough times to trigger a ban, confirm with `fail2ban-client status sshd`, then unban yourself.
+6. Re-verify every change: `sshd -T | grep -i permitrootlogin`, `sudo ufw status verbose`, `fail2ban-client status sshd` — confirm each one reflects what you intended, not just that nothing broke.
+
+**Hints**: Do the steps in exactly this order — key-based auth confirmed working *before* disabling password auth, SSH allowed in the firewall *before* enabling default-deny. Reversing either order is how people lock themselves out.
+
+**Expected observations**: After step 5's deliberate failures, your test IP should appear in `fail2ban-client status sshd`'s banned list, and further connection attempts from it should be refused until you unban it.
+
+**Common mistakes**: Setting `PasswordAuthentication no` before confirming key-based login actually works — the single most common way people lock themselves out during this exact exercise.
+
+**Concepts reinforced**: Chapter 21 (SSH security), Chapter 22 (firewalls), Chapter 23 (Fail2Ban) — and the "verify after every action" habit from Chapter 28.
+---
+
+## Part VIII — Visibility and Depth
+
 ## Chapter 24: Logging and Monitoring
 
 Referenced constantly since Chapter 4 — now the formal treatment of where logs live, how they're generated, and how to actually investigate with them.
@@ -2808,7 +3162,7 @@ Notice that this entire methodology is built **entirely** from tools and concept
 You will encounter the concept of **log clearing/tampering** as something attackers attempt post-compromise (deleting or truncating `auth.log`, clearing `bash` history, stopping `rsyslog`/`auditd` mid-session). Consistent with this book's ethical scope (Chapter 0), the useful, actionable content here is the **defensive** side:
 
 - **Centralized/remote logging** (shipping logs to a separate log server or SIEM in real time, so an attacker who gains control of the source machine cannot retroactively edit evidence that already left it) is the single strongest structural defense against local log tampering — if you only remember one thing from this section, remember this.
-- Sudden **gaps** in a log's timestamp sequence, a `rsyslog`/`journald`/`auditd` service showing an unexpected stop/restart in `systemctl status`/`journalctl`, or a log file's size/modification time (Chapter 27) not matching its expected growth pattern, are all direct indicators an analyst looks for as signs of tampering.
+- Sudden **gaps** in a log's timestamp sequence, a `rsyslog`/`journald`/`auditd` service showing an unexpected stop/restart in `systemctl status`/`journalctl`, or a log file's size/modification time (Chapter 29) not matching its expected growth pattern, are all direct indicators an analyst looks for as signs of tampering.
 - Command history (`~/.bash_history`) being unexpectedly short, missing, or showing a suspicious final timestamp gap is a similarly recognizable, commonly-checked indicator during IR.
 
 This book will not provide operational instructions for deleting or falsifying logs on systems you don't own or lack authorization to test — the defensive framing above is what's actually useful for your stated goal of becoming a competent security professional.
@@ -2921,13 +3275,300 @@ Anyone able to run this (i.e., anyone in the `docker` group, or with `sudo` acce
 
 📝 **EXERCISE 26**: On a lab system with Docker installed, run `id` and check whether your user is in the `docker` group (Chapter 8.4's `id`/`groups` commands). If so, explain in your own words — connecting explicitly to 26.1's namespace concept — precisely why that group membership is equivalent to host root, rather than just accepting it as a rule to memorize.
 
+### 26.4 seccomp: restricting which syscalls a process can even make
+
+Chapter 25.3 introduced Linux **capabilities** as a way to unbundle root's monolithic privilege into narrow, independently-grantable pieces. **seccomp** (secure computing mode) works at a different, lower layer entirely: instead of controlling *what a process is allowed to do with the privilege it has*, it controls **which syscalls (Chapter 1.2) the process is allowed to make at all** — a direct filter on the kernel/user-space boundary itself.
+
+```
+   process wants to make a syscall
+            │
+            ▼
+   seccomp FILTER checks: is this specific syscall on the ALLOWED list?
+            │
+      allowed?  ──┬── yes ──► syscall proceeds normally
+                   └── no ───► process is killed, or the syscall is denied
+                                with an error (behavior depends on the filter's action)
+```
+Docker applies a **default seccomp profile** to every container that blocks a substantial list of syscalls containers essentially never legitimately need (several syscalls related to kernel module loading, raw system reconfiguration, and other host-level operations) — this is a meaningful part of container isolation that exists **independently of, and in addition to**, namespaces (Chapter 26.1) and capabilities (Chapter 25.3). Running a container with `--security-opt seccomp=unconfined` removes this filtering entirely, meaningfully widening the attack surface available to a compromised process inside that container — treat it with the same caution as `--privileged` (Chapter 26.3).
+
+### 26.5 Linux Security Modules: the framework namespaces, capabilities, and seccomp all plug into
+
+Namespaces, capabilities, and seccomp are enforced through a common kernel framework called **LSM (Linux Security Modules)** — a set of hooks the kernel calls at security-relevant decision points (opening a file, sending a signal, making a syscall), which one or more loaded **security modules** can inspect and allow or deny. This is the same framework that **SELinux** and **AppArmor** — covered in full in the next chapter — plug into, enforcing **mandatory access control** policy on top of (not instead of) everything you've learned about traditional Unix permissions (Chapter 7) and namespaces/capabilities here.
+
+```
+   traditional Unix permissions (Ch.7)   ┐
+   namespaces (Ch.26.1) + capabilities    ├──►  LSM HOOKS  ──►  loaded module(s)
+   (Ch.25.3) + seccomp (Ch.26.4)         ┘      (kernel                (SELinux / AppArmor /
+                                                   framework)            container runtimes'
+                                                                          own LSM policy)
+
+   A container can be denied an action by ANY layer — traditional permissions,
+   a missing capability, a seccomp filter, OR an LSM policy — independently.
+```
+
+The point to take away now, and the reason this book returns to it in the next chapter: **containers are not "lightweight virtual machines"** — they are a specific combination of kernel-enforced isolation mechanisms (namespaces for *view*, cgroups for *resource limits*, capabilities for *unbundled privilege*, seccomp for *syscall filtering*, and optionally LSM policy for *mandatory access control*), all sharing one kernel underneath (Chapter 26.1). Understanding each layer separately — rather than treating "container" as one opaque security boundary — is exactly what lets you reason correctly about what a container escape actually requires, and what each additional layer of hardening (dropping capabilities, enabling seccomp, adding an LSM profile) is actually buying you.
+
+## Chapter 27: Mandatory Access Control — SELinux and AppArmor
+
+Chapter 26.5 introduced **LSM (Linux Security Modules)** — the kernel framework that namespaces, capabilities, and seccomp all plug into. This chapter covers the two most common LSM-based policy systems you'll encounter on real Linux systems, and — more importantly — the conceptual shift they represent: **everything you've learned about access control so far (Chapter 7's permissions, Chapter 9's sudo) is *discretionary*.** This chapter is about what changes when it isn't.
+
+### 27.1 Discretionary vs. mandatory access control
+
+Every access-control mechanism this book has covered through Chapter 26 is a form of **DAC — Discretionary Access Control**: the **owner of a resource decides** who can access it. If you own a file, you can `chmod 777` it (Chapter 7.5) and grant the whole system access — nothing stops you, because the *discretion* is yours as owner. Even root's power is, in this specific sense, discretionary: root can typically change any permission on the system.
+
+**MAC — Mandatory Access Control** is different in kind, not just degree: a **system-wide policy**, defined separately from file ownership and typically not alterable by an unprivileged process no matter what it owns, additionally restricts what can happen — enforced by the kernel via the LSM hooks from Chapter 26.5, checked **in addition to**, not instead of, ordinary DAC permissions.
+
+```
+   REQUEST: process wants to read /etc/shadow
+
+   ┌─────────────────────┐        ┌─────────────────────┐
+   │   DAC CHECK (Ch.7)   │  BOTH  │   MAC CHECK (LSM —   │
+   │  "does this UID have │  MUST  │  SELinux/AppArmor)   │
+   │   permission per the │  PASS  │  "does POLICY allow   │
+   │   file's rwx bits?"  │        │   this process TYPE  │
+   └──────────┬───────────┘        │   to touch this      │
+              │                     │   resource TYPE?"     │
+              │                     └──────────┬───────────┘
+              ▼                                ▼
+           ALLOW ──────────────  both say yes  ──────────────► ACCESS GRANTED
+           or DENY ─────────────  either says no ─────────────► ACCESS DENIED
+```
+The practical consequence that trips people up constantly: **a file can have wide-open DAC permissions (`rwxrwxrwx`) and still be completely inaccessible**, because MAC policy denies it — and the reverse confusion runs the other way too, where an admin "fixes" an access problem by loosening `chmod`/`chown` (Chapter 7) when the actual blocker was MAC policy the whole time. Recognizing *which* layer denied an operation is the single most useful diagnostic skill this chapter teaches (see 27.5, and Chapter 28's troubleshooting methodology).
+
+### 27.2 SELinux (Security-Enhanced Linux)
+
+**SELinux**, used by default on Red Hat-family distros (RHEL, Fedora, CentOS/Rocky/Alma), enforces policy based on **security contexts** — labels attached to every process and every file, specifying a **user, role, type, and (optionally) sensitivity level**. In practice, for the large majority of day-to-day work, the **type** is what matters: policy rules are almost entirely expressed as "type X may perform action Y on type Z" (this is why SELinux's everyday enforcement style is often called **type enforcement**).
+
+```
+$ ls -Z /var/www/html/index.html
+unconfined_u:object_r:httpd_sys_content_t:s0   index.html
+                        └───────┬───────┘
+                          the TYPE — this is what
+                          policy rules actually key on
+```
+```
+$ ps -eZ | grep httpd
+system_u:system_r:httpd_t:s0   1234 ?  httpd
+                  └───┬───┘
+              httpd's process TYPE — policy says
+              httpd_t MAY read httpd_sys_content_t,
+              which is exactly why a web server can
+              serve files labeled that way
+```
+**Modes** — check and set with:
+```
+$ getenforce
+Enforcing
+$ sudo setenforce 0      # switch to Permissive (LOGS denials, does NOT block them) — for TESTING/diagnosis only
+$ sudo setenforce 1        # back to Enforcing
+```
+- **Enforcing** — policy violations are blocked and logged.
+- **Permissive** — policy violations are only **logged**, not blocked — genuinely useful for diagnosing "is SELinux the reason this is failing?" without fully disabling protection, but should not be left this way on a production system.
+- **Disabled** — SELinux is off entirely (set in `/etc/selinux/config`, requires a reboot to change).
+
+⚠️ **DANGER**: `setenforce 0` is a common, tempting "make the error go away" shortcut when a service fails mysteriously — resist reaching for it as a fix. Use it, if at all, as a **temporary diagnostic step** (confirm SELinux is/isn't the blocker, then return to `Enforcing` and fix the actual **labeling** or **policy**, per 27.5), never as a permanent workaround.
+
+A very common, specific gotcha: **copying or moving a file can change its type** in ways that break intended access, even when ownership/permissions (Chapter 7) look identical to a working file — e.g., copying a web page into `/var/www/html` from your home directory can leave it labeled with your home directory's default type instead of `httpd_sys_content_t`, causing `httpd_t` to be denied even though `ls -l` shows perfectly normal, permissive Unix permissions. `restorecon -v /path/to/file` resets a file's label to the policy-defined default for its location — often the actual fix behind what looks like a permissions problem.
+
+### 27.3 AppArmor
+
+**AppArmor**, used by default on Debian-family distros (Ubuntu, Debian) and some others, takes a **path-based** approach rather than SELinux's label-based one: policy ("**profiles**") is written per-application, listing the specific files, capabilities, and network access that program is allowed, referenced by **path** rather than by an abstract type attached to the file itself.
+
+```
+$ sudo aa-status
+apparmor module is loaded.
+12 profiles are loaded.
+8 profiles are in enforce mode.
+4 profiles are in complain mode.
+   /usr/sbin/sshd (enforce)
+   /usr/sbin/nginx (enforce)
+   /usr/bin/man (complain)
+```
+Modes, directly analogous to SELinux's (27.2) but named differently:
+- **enforce** — violations blocked and logged (equivalent to SELinux's Enforcing).
+- **complain** — violations only logged, not blocked (equivalent to Permissive) — same diagnostic use case, same caution about leaving it there.
+
+Profiles live under `/etc/apparmor.d/`, one file per confined application, human-readable and directly editable (a real, practical difference from SELinux's more abstract, typically tool-managed policy):
+```
+/usr/sbin/nginx {
+  #include <abstractions/base>
+  /var/www/html/** r,
+  /var/log/nginx/*.log w,
+  network inet stream,
+}
+```
+This says: nginx may read anything under `/var/www/html/`, write to its own log files, and open inet stream (TCP) sockets — and, implicitly, **nothing else** it isn't explicitly granted. Switch a profile's mode with `sudo aa-enforce /path/to/binary` or `sudo aa-complain /path/to/binary`.
+
+### 27.4 SELinux vs. AppArmor — the core distinction, and why it matters practically
+
+```
+   SELinux:  LABEL-based                    AppArmor:  PATH-based
+
+   file's TYPE (in its metadata,             file's PATH (as written in
+   independent of location)                   the specific profile) is
+   is what policy checks                      what policy checks
+        │                                            │
+        ▼                                            ▼
+   move the file elsewhere?                    move the file elsewhere?
+   type travels WITH it (mostly) —              profile rule for the OLD
+   but a copy can pick up the                   path no longer applies —
+   DESTINATION's default type                   may now be UNRESTRICTED
+   (see restorecon, 27.2)                       at the new path entirely
+```
+Neither is strictly "better" — they express different tradeoffs (SELinux: more precise and portable across renames/moves, steeper learning curve, more machinery; AppArmor: more approachable and directly readable, but a profile's protection is tied to a specific path). 🧭 **VERIFY which one your system uses, or whether either is active at all** — running both simultaneously is neither supported nor meaningful, and plenty of systems (including many minimal/embedded and some non-default configurations of major distros) run with **neither active**:
+```
+$ getenforce 2>/dev/null || echo "SELinux not present/active"
+$ sudo aa-status 2>/dev/null || echo "AppArmor not present/active"
+```
+
+### 27.5 Diagnosing a MAC denial
+
+This is where Chapter 27.1's "which layer denied it" question becomes a concrete workflow — and it previews the systematic diagnostic habit Chapter 28 builds out fully.
+
+```
+   Something is unexpectedly denied.
+
+   1. Check DAC first (Ch.7): ls -l, ls -ld on every directory in the path,
+      id (Ch.8) for the acting user — rule out ordinary permissions.
+            │  DAC looks fine, still denied?
+            ▼
+   2. Check MAC mode: getenforce / aa-status — is it even Enforcing/enforce?
+      (If Permissive/complain or absent, MAC is NOT your blocker.)
+            │  Enforcing and still denied?
+            ▼
+   3. Check MAC-specific logs (below) for a DENIED entry matching the
+      timeframe and resource — this tells you EXACTLY which policy rule
+      (or missing label) is responsible.
+```
+- **SELinux**: denials are logged via `auditd` (Chapter 24.4) — search with `sudo ausearch -m avc -ts recent`, or use `sealert -a /var/log/audit/audit.log` (from the `setroubleshoot` package, if installed) for a human-readable explanation and suggested fix.
+- **AppArmor**: denials appear in the kernel log / `journalctl -k` (Chapter 24.2) or `dmesg`, each line tagged `apparmor="DENIED"`, naming the profile, the path, and the specific permission that was refused.
+
+🔐 **SECURITY**: Beyond troubleshooting your *own* legitimate work, this same denial log is one of the highest-signal places to look during incident response on a MAC-enabled system — a process attempting an action its policy denies (a web server process trying to read `/etc/shadow`, spawn a shell, or write outside its expected content directory) generates exactly this kind of log entry, often catching exploitation attempts that would otherwise succeed under DAC permissions alone. A hardened, correctly-labeled/profiled system with SELinux or AppArmor in enforcing/enforce mode is a meaningfully harder target than DAC permissions alone provide — this is precisely why disabling MAC "to make things easier" (27.2's `setenforce 0` warning) gives up a real layer of defense, not a redundant one.
+
+📝 **EXERCISE 27**: 🧭 **VERIFY** which MAC framework (if any) your lab system runs, using the commands in 27.4. If SELinux: switch to Permissive, attempt an action you'd expect it to normally block (research a simple, safe example for your distro — e.g., serving a file from a non-standard directory via a package like `httpd`/`nginx`), confirm it now succeeds, check `ausearch -m avc -ts recent` for the denial that *would* have fired, then return to Enforcing. If AppArmor: run `sudo aa-status`, pick one enforced profile, read its file under `/etc/apparmor.d/`, and identify exactly what it does and doesn't permit. *Expected observation*: you should be able to point to the specific log line or profile rule that explains the access decision, not just observe that something was allowed or denied. *Common mistake*: concluding "SELinux/AppArmor isn't doing anything" just because DAC permissions alone were sufficient for your test action — that only tells you MAC didn't need to intervene for *that specific* action, not that it's inactive or ineffective.
+
 ---
 
-## Chapter 27: File Integrity, Timestamps, and Forensics Basics
+## Chapter 28: Troubleshooting Methodology
+
+Every chapter so far has taught you *what a tool shows*. This chapter is about *how to think* when something is broken and you don't yet know which layer the problem lives in — a distinct skill from knowing individual commands, and one this book has been building toward since Chapter 6's first enumeration instinct. Everything here is a synthesis; no new commands are introduced that earlier chapters haven't already covered in depth.
+
+### 28.1 Why "just try things" doesn't scale, and what replaces it
+
+An unstructured approach to a failure ("try restarting it," "try `chmod 777`," "try disabling the firewall") tends to either not find the real cause, or "fix" the symptom while introducing a new problem (an over-permissive `chmod`, a disabled security control) that outlasts the original issue. A **systematic** approach instead works through the system in **layers**, from the most specific/local cause toward the most general/distant one — or vice versa — ruling out entire categories at each step rather than guessing individual fixes.
+
+```
+                     "It doesn't work." — but WHERE, exactly, is "it" failing?
+
+   ┌──────────────────────────────────────────────────────────────────┐
+   │  1. Is the PROCESS even running?           (Ch.14)                │
+   │  2. Is the SERVICE healthy per systemd?      (Ch.14.4)             │
+   │  3. Is it LISTENING on the port you expect?    (Ch.19.4)            │
+   │  4. Do PERMISSIONS/OWNERSHIP allow the access?  (Ch.7)               │
+   │  5. Does MAC policy allow it (if active)?         (Ch.27)             │
+   │  6. Is the NETWORK PATH actually reachable?         (Ch.18, 19)        │
+   │  7. Is DNS resolving what you think it's resolving?  (Ch.18.8)          │
+   │  8. What do the LOGS say, precisely, at that timestamp? (Ch.24)          │
+   └──────────────────────────────────────────────────────────────────┘
+
+   Work through these in order for a NEW problem; jump directly to the
+   layer you suspect for a FAMILIAR one — but always VERIFY, don't assume.
+```
+
+### 28.2 Layer 1–2: is it even running, and is systemd happy with it?
+
+```
+$ systemctl status <service>          # Chapter 14.4 — Active: running? failed? Recent log excerpt included.
+$ ps aux | grep <process-name>          # Chapter 14.2 — confirm a PROCESS actually exists, independent of what systemd believes
+```
+A mismatch between these two is itself informative: a process running but systemd showing `failed` (or vice versa) tells you the *service definition* (Chapter 14.5's unit file) may not match reality — perhaps it was started manually outside systemd's management, or crashed and was replaced by something else.
+
+### 28.3 Layer 3: is it listening where, and on what, you expect?
+
+```
+$ ss -tulnp                             # Chapter 19.4 — is the port open at all? bound to WHICH address (18.10's wildcard-vs-loopback distinction)?
+```
+Recall Chapter 19.4's core analyst questions — reapply them as a *troubleshooting* checklist, not just an audit one: does the owning process match what you expect? Is it bound to `127.0.0.1` when you actually need it reachable from the network (or the reverse — bound to `0.0.0.0` when you meant to restrict it)? A "connection refused" almost always means **nothing is listening there at all** (rule out layers 1–2 first); a "connection timed out" more often points toward layers 6–7 (network path) or a firewall (Chapter 22) silently dropping the packets rather than rejecting them.
+
+### 28.4 Layer 4–5: DAC permissions, then MAC policy
+
+```
+$ ls -l /path/to/resource                # Chapter 7 — owner, group, mode
+$ id                                       # Chapter 8 — YOUR uid/gid/groups, or the SERVICE ACCOUNT's if it's a service failing
+$ namei -l /full/path/to/resource            # walks EVERY directory in the path, showing permissions at each level —
+                                              # catches the classic mistake of checking only the FINAL file's permissions
+                                              # while an intermediate directory lacks the traversal (x) bit from Ch.7.4
+```
+If DAC permissions look completely correct and the denial persists, that's precisely the signal to move to **MAC** (Chapter 27.5's diagnostic flow) rather than continuing to adjust `chmod`/`chown` — widening DAC permissions further will not fix a MAC-layer denial, and only weakens the DAC layer for no benefit.
+
+### 28.5 Layer 6–7: is the network path actually there, and does DNS agree with reality?
+
+```
+$ ip addr show                            # Chapter 18.1 — does THIS machine have the address/interface you think it does?
+$ ip route show                            # Chapter 18.5 — is there a route to the destination at all?
+$ ping -c 3 <target>                        # Chapter 19.1 — basic reachability (remember: no reply ≠ definitely down, Ch.19.1)
+$ ip neigh show                              # Chapter 18.7 — for LOCAL-segment targets, did ARP actually resolve a MAC?
+$ dig <hostname>                              # Chapter 19.3 / 18.8 — is the NAME resolving to the IP you expect?
+$ cat /etc/hosts                               # Chapter 18.8 — rule out a stale static override BEFORE blaming DNS
+$ resolvectl status 2>/dev/null                 # Chapter 18.8 — confirm which resolver is ACTUALLY being used
+```
+A huge fraction of "it works from one machine but not another" problems are DNS returning a different, stale, or unexpected answer on the failing machine — always confirm what name is actually resolving to what address **on the specific machine having the problem**, rather than assuming DNS is uniform across your environment.
+
+### 28.6 Layer 8: what do the logs say, precisely, at that timestamp?
+
+By the time you reach this layer, you should already have a reasonably narrow hypothesis from layers 1–7 — logs (Chapter 24) confirm or refute it with specifics, rather than being the first place to go fishing:
+
+```
+$ journalctl -u <service> --since "10 min ago"     # Chapter 24.2
+$ journalctl -k --since "10 min ago"                 # kernel messages — Ch.24.2, catches driver/hardware/some MAC denials
+$ sudo ausearch -m avc -ts recent 2>/dev/null          # Chapter 27.5 — SELinux denials, if applicable
+$ grep -i denied /var/log/kern.log 2>/dev/null           # Chapter 27.5 — AppArmor denials, if applicable
+```
+
+### 28.7 Verification after every fix — closing the loop
+
+Every fix you make deserves the same scrutiny you applied to finding the problem: **confirm the change actually took effect, at the layer you changed it, not just that the original symptom went away.** This isn't optional diligence — a fix that "seems to work" but didn't actually apply the way you think (a service that needed a restart and didn't get one, Chapter 14.4; a firewall rule added to the wrong chain, Chapter 22.3; a mount that didn't persist, Chapter 16.2) will silently resurface, often at a worse moment.
+
+```
+   change made  ──►  VERIFY at the layer you changed  ──►  VERIFY the original symptom is gone
+
+   permission change (Ch.7)    →  ls -l again — does the string actually show what you set?
+   service change (Ch.14)      →  systemctl status again — Active AND the config you expect?
+   mount (Ch.16)                →  df -h / mount — is it ACTUALLY mounted, not just in fstab?
+   firewall rule (Ch.22)         →  ufw status / iptables -L again — is the rule THERE, in the
+                                     right chain, in the right ORDER relative to other rules?
+   MAC policy/label change (Ch.27) → getenforce/aa-status, re-attempt the denied action directly
+```
+🧭 **VERIFY** is not a one-time habit for a handful of chapters — by this point in the book it should be your default reflex after *any* change to a running system, security-relevant or not.
+
+### 28.8 A complete worked example
+
+*Symptom*: "I can't SSH into my web server anymore."
+
+```
+1. Process/service (Ch.14):    systemctl status sshd  →  active (running). Not this.
+2. Listening (Ch.19.4):        ss -tulnp | grep :22   →  LISTENING on 0.0.0.0:22. Not this.
+3. DAC (Ch.7):                 n/a for SSH daemon startup itself at this stage.
+4. MAC (Ch.27):                getenforce → Permissive. Not blocking anything right now.
+5. Network path (Ch.18-19):    ping <server-ip>  →  no reply.
+                                traceroute <server-ip>  →  stops at your own gateway.
+   → the problem isn't SSH, sshd, or the server AT ALL — it's the network path
+     between you and it, and probably closer to YOUR end than the server's.
+6. Logs:                       not reached — the hypothesis is already narrow and
+                                confirmed at layer 5; chasing sshd's logs would have
+                                been time spent on the wrong layer entirely.
+```
+This is the payoff of working in layers rather than guessing: two minutes of systematic checking (layers 1, 2, 5) ruled out SSH, the service, and the server, and pointed precisely at the network path — without ever touching `sshd_config` (Chapter 21.4), which had nothing to do with the problem.
+
+📝 **EXERCISE 28**: On a lab VM, deliberately break something using only techniques already covered in this book (stop a service with `systemctl stop`, revoke a directory's execute bit with `chmod`, add a bogus `/etc/hosts` entry, or add a `deny` firewall rule) **without telling yourself in advance which layer you broke**. Then work through 28.1's checklist from the top, layer by layer, writing down what each check showed, until you identify and fix the actual cause. *Expected observation*: you should be able to point to the exact command output that told you which layer was responsible. *Common mistake*: jumping straight to the layer you *assume* is broken based on the symptom's surface appearance (assuming "can't connect" always means firewall, or "permission denied" always means DAC) — the whole point of this chapter is that the same symptom can originate at almost any layer, and only systematic checking tells you which one it actually was this time.
+
+---
+
+## Chapter 29: File Integrity, Timestamps, and Forensics Basics
 
 The final depth chapter, tying together inodes (Chapter 3), permissions (Chapter 7), and logging (Chapter 24) into the specific discipline of examining evidence on a filesystem.
 
-### 27.1 The three timestamps, precisely
+### 29.1 The three timestamps, precisely
 
 ```
         mtime                atime                  ctime
@@ -2957,7 +3598,7 @@ Change: 2026-08-20 09:10:11
 
 🔐 **SECURITY — timestomping**: An attacker with sufficient privilege can use `touch -r reference_file target_file` (Chapter 3.4) to copy `mtime`/`atime` from a legitimate, innocuous file onto a malicious one, disguising when it was actually placed — a technique called **timestomping**. Because `ctime` cannot be forged the same direct way, a forensic red flag is a file whose `ctime` is *inconsistent* with its `mtime` in a way that doesn't match ordinary editing behavior (e.g., `mtime` claiming a file is a year old while `ctime` shows metadata changed moments ago) — exactly the kind of discrepancy `stat`, understood at this level of precision, is used to catch.
 
-### 27.2 File integrity: hashing
+### 29.2 File integrity: hashing
 
 A **cryptographic hash function** (Chapter 8.3 introduced the concept for passwords; here applied to whole files) takes arbitrary input data and produces a fixed-length output (a **hash** or **digest**) with the property that any change to the input, however tiny, produces a completely different, unpredictable output — making hashes ideal as a compact "fingerprint" for detecting whether a file has changed at all.
 
@@ -2969,27 +3610,56 @@ a1b2c3...  /bin/ls
 
 **File Integrity Monitoring (FIM)** tools (AIDE and Tripwire are the classic examples) work by taking a baseline hash (and metadata snapshot) of critical system files when the system is known-good, then periodically re-hashing and comparing — any mismatch flags that the file changed, catching exactly the kind of tampering (a swapped `/bin/ls` that hides malicious files from directory listings, a modified `sshd` binary with a backdoor) that a purely permissions-based or log-based view might miss entirely, connecting directly back to the "why is a binary in the wrong place" instinct from Chapter 2.2.
 
-### 27.3 A minimal forensic mindset, tying the book together
+### 29.3 A minimal forensic mindset, tying the book together
 
 When examining a potentially compromised or suspicious Linux system, the questions you now know how to ask, and precisely which tool answers each one:
 
-- *What changed, and when?* — `stat` (27.1), `find -newer`/`-mtime` (6.2), `journalctl --since` (24.2).
+- *What changed, and when?* — `stat` (29.1), `find -newer`/`-mtime` (6.2), `journalctl --since` (24.2).
 - *Who did it?* — UID/owner fields (7.2, 8.1), `auth.log`/`journalctl -u sshd` for login attribution (24.3), `auditd` for syscall-level attribution (24.4).
 - *What is running right now that shouldn't be?* — `ps`/`htop` (14.2), cross-referenced with `/proc/<PID>/exe` (16.3) to catch disguised process names.
 - *What's listening on the network that shouldn't be?* — `ss -tulnp` (19.4), `lsof -i` (19.7).
 - *How is it persisting?* — cron/systemd timers (14.6), systemd unit files (14.5), SUID/capability-bearing binaries (7.8, 25.3), `authorized_keys` entries (21.2), `sudoers` entries (9.3).
-- *Has evidence been tampered with?* — timestamp consistency (27.1), log gaps (24.6), hash mismatches against known-good baselines (27.2).
+- *Has evidence been tampered with?* — timestamp consistency (29.1), log gaps (24.6), hash mismatches against known-good baselines (29.2).
 
 This closing list is deliberately not new material — it is a map back onto everything this book already taught, organized as questions instead of chapters, which is exactly the mental shift this book has been building toward from Chapter 0 onward: from "I know individual Linux commands" to "I can investigate a Linux system."
 
-📝 **EXERCISE 27**: On your lab VM, pick any file, note its three timestamps with `stat`, modify it with `touch`, and observe exactly which timestamps changed and which didn't. Then compute its `sha256sum`, modify one byte of its content, and recompute the hash — confirm the two hashes are completely different despite the tiny change, directly observing the avalanche property that makes hashing useful for integrity checking.
+📝 **EXERCISE 29**: On your lab VM, pick any file, note its three timestamps with `stat`, modify it with `touch`, and observe exactly which timestamps changed and which didn't. Then compute its `sha256sum`, modify one byte of its content, and recompute the hash — confirm the two hashes are completely different despite the tiny change, directly observing the avalanche property that makes hashing useful for integrity checking.
 
 ---
-## Chapter 28: Distro/Kernel Enumeration and System Fingerprinting
+
+### 🧪 Mini-Lab: End of Part VIII — "Full mini incident response"
+
+**Objective**: Combine logging, privilege-escalation awareness, container/MAC concepts, and the Chapter 28 troubleshooting methodology into one realistic, layered investigation — the closest this book gets to a genuine capstone before the final reference material.
+
+**Scenario**: You're told "something happened on this box in roughly the last hour" with no further detail, and asked to reconstruct what you can and assess the system's overall hardening posture.
+
+**Environment assumptions**: A lab VM with `sudo`. If you completed earlier mini-labs on the same VM, this one can build on that history; otherwise, generate a small amount of realistic activity first (a few SSH logins, a cron job, a package install) to have something to find.
+
+**Tasks**:
+1. Using `journalctl --since "1 hour ago"` and `grep -E "Accepted|Failed" /var/log/auth.log` (or your distro's equivalent), reconstruct a timeline of authentication events.
+2. Check for persistence mechanisms: every user's crontab, `/etc/cron.d/*`, and `systemctl list-timers` (Chapter 14.6).
+3. Run a SUID/capability sweep: `find / -perm -4000 -type f 2>/dev/null` and `getcap -r / 2>/dev/null` (Chapter 25).
+4. Check whether SELinux or AppArmor is active and in which mode (Chapter 27.4) — note what this does and doesn't tell you about the findings above.
+5. If Docker or another container runtime is installed, check whether your user is in a group equivalent to host root (Chapter 26.2).
+6. Using Chapter 28's layered troubleshooting checklist, pick ONE thing that looks even slightly unexpected from steps 1–5 and work it down to a root cause rather than leaving it as an open question.
+7. Verify file integrity on one sensitive file (e.g., `/etc/passwd` or your own script from an earlier lab) with `sha256sum`, and note the result for future comparison.
+
+**Hints**: Not finding anything alarming is a completely valid, common outcome — the point of this lab is the *process* of working through each layer systematically, not manufacturing a finding.
+
+**Expected observations**: A written timeline (even a short one) covering at least authentication events and any scheduled tasks you found, plus a one-paragraph note on the system's current MAC posture and whether traditional DAC permissions alone would have caught what MAC did (or didn't).
+
+**Common mistakes**: Treating "I didn't find anything obviously malicious" as "I didn't need to check" — the checks themselves, and being able to say confidently what you *did* rule out, are the actual skill being practiced here.
+
+**Concepts reinforced**: Chapter 24 (logging), Chapter 25 (privilege escalation), Chapter 26 (containers), Chapter 27 (MAC), Chapter 28 (troubleshooting methodology), Chapter 29 (file integrity) — effectively the entire "Visibility and Depth" part, applied together.
+---
+
+## Part IX — Reference
+
+## Chapter 30: Distro/Kernel Enumeration and System Fingerprinting
 
 This short chapter is placed last deliberately: fingerprinting an unfamiliar system is usually the **very first practical action** you take when you land on one (a new lab box, a CTF target, a system you've just been asked to assess) — but it's placed here in the *learning order* because every field it reports (kernel version, distro family, shell, architecture) only became meaningful once you understood what it was describing in earlier chapters.
 
-### 28.1 Identifying the distribution
+### 30.1 Identifying the distribution
 
 ```
 $ cat /etc/os-release
@@ -3001,7 +3671,7 @@ VERSION_ID="23.04"
 ```
 `/etc/os-release` is the modern, standardized cross-distro file for exactly this purpose — present on essentially every current distro, and preferred over older, distro-specific alternatives like `/etc/lsb-release` or distro-named release files (`/etc/debian_version`, `/etc/redhat-release`) which still exist for compatibility but are less consistently structured. `ID_LIKE` is particularly useful: it tells you which *family* (Chapter 1.4) a less-common distro is derived from, letting you correctly guess its package manager and file conventions even if you've never used that specific distro before.
 
-### 28.2 Identifying the kernel
+### 30.2 Identifying the kernel
 
 ```
 $ uname -a
@@ -3011,7 +3681,7 @@ Fields, left to right: kernel name (`Linux`), hostname, **kernel version** (`5.1
 
 `uname -r` prints just the kernel release string alone, useful for scripting.
 
-### 28.3 Shell and environment
+### 30.3 Shell and environment
 
 ```
 $ echo $SHELL              # the shell configured as your DEFAULT login shell (from /etc/passwd, Chapter 8.2) — NOT necessarily what's currently running
@@ -3019,7 +3689,7 @@ $ echo $0                    # the NAME of the CURRENTLY RUNNING shell/script (C
 $ ps -p $$                    # authoritative: show the actual process currently running as your shell, using $$ (your shell's own PID, from Chapter 16.4's exercise)
 ```
 
-📝 **EXERCISE 28**: On any Linux system available to you, run `cat /etc/os-release`, `uname -a`, and `echo $SHELL`, and write one sentence per output line explaining exactly what it tells you and why a security assessor would care — you should be able to answer this entirely from material already covered in this book, without looking anything up.
+📝 **EXERCISE 30**: On any Linux system available to you, run `cat /etc/os-release`, `uname -a`, and `echo $SHELL`, and write one sentence per output line explaining exactly what it tells you and why a security assessor would care — you should be able to answer this entirely from material already covered in this book, without looking anything up.
 
 ---
 
@@ -3033,7 +3703,7 @@ A single-page index, grouped by the chapter that teaches it in depth — use thi
 | `mkdir`, `touch`, `cp`, `mv`, `rm`, `ln` | 3 | File/directory manipulation, links |
 | `cat`, `less`, `head`, `tail` | 5 | Viewing files |
 | `nano` | 5 | Simple terminal editing |
-| `vim` — modes, motions (`hjkl w b e 0 ^ $ gg G`), operators (`d c y` + motion), text objects (`iw i" i(`), visual (`v V ^v`), `:s` `:%s` `:g`, registers/marks/macros | 5 | Full modal editing mastery |
+| `vim` — modes, basic motion/edit/save (`hjkl i a Esc dd yy p x u :wq :q!`), `:w !sudo tee %` | 5 | Survival-level modal editing; full grammar, text objects, macros in Appendix F |
 | `grep` (`-E -P -o -v -w -r -n -c -m -f`), full BRE/ERE regex | 6 | Search inside text, pattern extraction |
 | `find` | 6 | Search the filesystem by properties |
 | `locate`, `updatedb` | 6 | Fast indexed filename search |
@@ -3054,8 +3724,10 @@ A single-page index, grouped by the chapter that teaches it in depth — use thi
 | `ssh`, `ssh-keygen`, `scp`, `sftp` | 21 | Remote access |
 | `ufw`, `iptables`, `nft` | 22 | Firewalls |
 | `fail2ban-client` | 23 | Brute-force protection |
-| `stat`, `sha256sum` | 27 | Forensics and integrity |
-| `uname`, `cat /etc/os-release` | 28 | System fingerprinting |
+| `getenforce`, `setenforce`, `restorecon`, `ausearch -m avc`, `aa-status`, `aa-enforce`/`aa-complain` | 27 | SELinux and AppArmor (mandatory access control) |
+| `namei -l`, `resolvectl status`, `ip neigh` | 28 | Systematic troubleshooting across layers |
+| `stat`, `sha256sum` | 29 | Forensics and integrity |
+| `uname`, `cat /etc/os-release` | 30 | System fingerprinting |
 
 ---
 
@@ -3093,11 +3765,15 @@ SSH (21) ──► Firewalls (22) ──► Fail2Ban (23)
 Logging & monitoring (24)
         │
         ├──────────────► Privilege escalation & capabilities (25)
-        ├──────────────► Containers & virtualization (26)
-        └──────────────► File integrity & forensics (27)
+        ├──────────────► Containers & virtualization (26) ──► Mandatory access
+        │                                                      control: SELinux/
+        │                                                      AppArmor (27)
+        ├──────────────► Troubleshooting methodology (28) ◄── draws on ALL of
+        │                                                      the above layers
+        └──────────────► File integrity & forensics (29)
                                   │
                                   ▼
-                    System enumeration methodology (28, Appendix C)
+                    System enumeration methodology (30, Appendix C)
 ```
 
 ---
@@ -3107,7 +3783,7 @@ Logging & monitoring (24)
 A consolidated, repeatable checklist for approaching any authorized Linux system — your own lab, a CTF box, or a system you've been engaged to assess. Every line references the chapter that explains *why* it matters.
 
 **System identity**
-- [ ] `cat /etc/os-release`, `uname -a` (28) — distro, kernel version, architecture
+- [ ] `cat /etc/os-release`, `uname -a` (30) — distro, kernel version, architecture
 - [ ] `hostname` — machine name
 
 **Boot-time posture** (physical/console access scenarios)
@@ -3120,6 +3796,7 @@ A consolidated, repeatable checklist for approaching any authorized Linux system
 - [ ] `cat /etc/passwd` (8.2) — enumerate accounts, shells, and UID-0 entries
 - [ ] `find / -perm -4000 -type f 2>/dev/null` (7.8, 25) — SUID binaries
 - [ ] `getcap -r / 2>/dev/null` (25.3) — capability-bearing binaries
+- [ ] `getenforce` / `sudo aa-status` (27.4) — is a MAC framework active, and in which mode
 
 **Filesystem**
 - [ ] `find / -writable -type d 2>/dev/null` — world/group-writable directories
@@ -3133,6 +3810,7 @@ A consolidated, repeatable checklist for approaching any authorized Linux system
 **Network**
 - [ ] `ip addr show`, `ip route show` (18) — addressing and routing
 - [ ] `ss -tulnp` (19.4) — listening services, bound interface, owning process
+- [ ] `cat /etc/hosts`, `resolvectl status` (18.8) — static overrides and the real resolver in use
 - [ ] `sudo ufw status verbose` / `iptables -L -v -n` (22) — firewall posture
 
 **Remote access**
@@ -3142,18 +3820,18 @@ A consolidated, repeatable checklist for approaching any authorized Linux system
 **Logging and integrity**
 - [ ] `journalctl -p err -b` (24.2) — recent errors this boot
 - [ ] `grep -E "Accepted|Failed" /var/log/auth.log` (24.5) — authentication history
-- [ ] `stat` on any suspicious file, cross-checking `mtime`/`ctime` consistency (27.1)
+- [ ] `stat` on any suspicious file, cross-checking `mtime`/`ctime` consistency (29.1)
 
 ---
 
 ## Appendix D: Practical Labs
 
-Three cumulative labs, deliberately combining concepts across multiple chapters. Do these on a VM/CTF environment you own or are authorized to use.
+Four cumulative labs, deliberately combining concepts across multiple chapters. Do these on a VM/CTF environment you own or are authorized to use. (These are broader, end-of-book capstone labs; shorter mini-labs tied to each Part appear inline throughout the book, right after that Part's chapters.)
 
 **Lab 1 — "The misconfigured server" (Chapters 7–9, 21–23)**
 Set up a lab VM. Create two users. Deliberately misconfigure one thing at a time — an overly permissive `sudoers` entry, a world-writable script referenced by root's crontab, SSH with password auth still enabled and no `Fail2Ban` — and, as a *separate* exercise, find and fix each one using only the audit commands from Appendix C. This builds the "misconfigure, then rediscover" loop that's the fastest way to internalize *why* each hardening step exists.
 
-**Lab 2 — "Reconstruct the timeline" (Chapters 6, 14, 19, 24, 27)**
+**Lab 2 — "Reconstruct the timeline" (Chapters 6, 14, 19, 24, 29)**
 On a lab VM, simulate a benign "incident": SSH in from a second terminal a few times (some with a deliberately wrong username to generate failures), create and run a small script via cron, and touch a few files with altered timestamps. Then, from a fresh terminal, using **only** Appendix C's checklist and no memory of what you just did, reconstruct as much of the timeline as you can — who connected, when, what ran, what changed.
 
 **Lab 3 — "Bandit-style privilege chain" (Chapters 6, 7, 9, 12, 25)**
@@ -3168,7 +3846,7 @@ On a lab VM only, boot normally and confirm you can reach a root shell via singl
 
 Where to go once you've internalized this book, roughly in order of natural next step:
 
-1. **Deepen Bash scripting** — `set -euo pipefail` for defensive scripting, `trap` for signal handling in scripts (building on Chapter 11.4), `getopts` for proper argument parsing.
+1. **Go further with Bash automation** — `getopts` for proper argument parsing, writing idempotent scripts (safe to re-run), and packaging your enumeration scripts as reusable tools now that Chapter 12.7–12.12 has given you the error-handling, validation, and ShellCheck habits to do it safely.
 2. **Complete OverTheWire's Bandit fully**, then move to their other wargames (Natas for web, Krypton for crypto) as your interests specialize.
 3. **Learn `nmap` in depth** — this book taught you *why* port scanning works (Chapter 18.4, 19) but not the tool itself in detail; it's the natural next practical step, directly building on Chapter 19's foundation.
 4. **Study Wireshark** as the GUI counterpart to `tcpdump` (19.6) for deeper packet analysis.
@@ -3177,3 +3855,325 @@ Where to go once you've internalized this book, roughly in order of natural next
 7. **Read source, not just docs**, for at least one tool you use constantly (`grep`, `ss`, or similar) — understanding how a familiar tool is actually implemented deepens the mental model this entire book has been building.
 
 You now have a complete, dependency-ordered map of Linux from first principles through security-relevant depth. Return to any chapter as a reference as you continue — but you should no longer need to leave this document to understand anything it covers.
+
+---
+
+## Appendix F: Vim In Depth
+
+Chapter 5.2 gave you enough vim to survive: modes, basic movement, save/quit, and the `sudo`-save trick. This appendix is the full picture — the operator+motion grammar, text objects, visual mode, search-and-replace, and macros that turn vim from "an editor I can escape" into a genuinely fast tool for the kind of repetitive, structured editing security work involves constantly (cleaning up exported logs, reformatting IOC lists, editing config files under time pressure). Read it whenever you're ready; nothing later in this book depends on it.
+
+### Vim's mental model: modes as a state machine
+
+Everything confusing about vim at first resolves once you stop thinking of it as "a text editor with weird shortcuts" and start thinking of it as a **state machine**: at any moment you are in exactly one **mode**, and the *same key* does something completely different depending which mode you're in. `d` in Normal mode starts a delete operation; `d` in Insert mode just types the letter "d." This is the single idea underneath everything else in this section.
+
+```
+                          Esc
+        ┌───────────────────────────────────┐
+        │                                    │
+        ▼                                    │
+  ┌─────────────┐    i, a, o, O, ...    ┌─────────────┐
+  │             │ ─────────────────────►│             │
+  │   NORMAL    │                       │   INSERT    │
+  │   (default; │◄───────────────────── │  (typing    │
+  │   commands) │          Esc          │   literal   │
+  │             │                       │   text)     │
+  └─────────────┘                       └─────────────┘
+     │      ▲
+ v,V,^V│    │ Esc                 :              ┌─────────────┐
+     ▼      │                ┌─────────────────► │  COMMAND-   │
+  ┌─────────────┐            │                    │  LINE       │
+  │   VISUAL    │            │                    │  (:w :q :s  │
+  │ (selecting  │            │                    │   etc.)     │
+  │  text)      │────────────┘                    └─────────────┘
+  └─────────────┘        (after acting on
+                           a selection)
+```
+
+Four modes matter for day-to-day use:
+
+| Mode | What keystrokes do | How you enter it | How you leave it |
+|---|---|---|---|
+| **Normal** | Each key (or short key sequence) is a **command**: move, delete, copy, etc. This is where you spend most of your time and where vim starts. | Default on open; `Esc` from anywhere | — |
+| **Insert** | Keys are typed as literal text, like any ordinary editor. | `i`, `a`, `o`, `O`, `c`+motion (5.5), etc., from Normal | `Esc` |
+| **Visual** | Movement keys **extend a selection** instead of just moving the cursor; then an operator acts on the whole selection. | `v` (character), `V` (line), `Ctrl+v` (block), from Normal | `Esc`, or an operator applied |
+| **Command-line** | Typing after `:` runs an **Ex command** — save, quit, search-and-replace, settings. | `:` (or `/`, `?` for search) from Normal | `Enter` (runs it) or `Esc` (cancels) |
+
+**The one command that always gets you out of trouble**: `Esc` then `:q!` then `Enter` — discard any changes and quit, regardless of what mode or mess you're currently in.
+
+### Movement (motions) — moving without ever touching arrow keys
+
+The reason vim is fast once learned is that your hands never leave the "home row" — `h`/`j`/`k`/`l` replace the arrow keys, positioned exactly where your fingers already rest:
+
+```
+              ↑
+        h  ◄  j/k  ►  l
+     (left) (down/up) (right)
+
+        ┌───┬───┬───┬───┐
+        │ h │ j │ k │ l │   ← physically adjacent on a QWERTY keyboard,
+        └───┴───┴───┴───┘     directly under your right hand's resting fingers
+         ◄   ▼   ▲   ►
+```
+
+Beyond single characters, vim gives you **motions** that jump by meaningful units of text — and every motion below can be prefixed with a **count** to repeat it (`5j` = down 5 lines, `3w` = forward 3 words):
+
+**Word motions:**
+```
+The quick-brown fox jumps
+ w──►      w──►    w──►      (w = start of NEXT word; punctuation counts as its own word)
+      e──►     e──►    e──► (e = end of current/next word)
+ W──────►      W──►    W──►  (W = next WORD — whitespace-delimited only, ignores punctuation)
+```
+- `w` — jump forward to the start of the next word (stops at punctuation as its own "word").
+- `b` — jump backward to the start of the previous word.
+- `e` — jump forward to the end of the current/next word.
+- `W`/`B`/`E` — same, but treat punctuation as part of the word (only whitespace separates "WORDS") — useful for jumping across `my-file_name.txt` in one hop instead of stopping at every `-` and `.`.
+
+**Line motions:**
+```
+    0         ^                                              $
+    │         │                                               │
+    ▼         ▼                                               ▼
+    ····text starts here, rest of the line continues on...
+    ▲                                                          ▲
+  column 0                                              end of line
+ (true start,               ^ = first NON-BLANK           (last char)
+  incl. leading spaces)       character
+```
+- `0` — start of line (column 0, literally, including leading whitespace).
+- `^` — first non-blank character of the line (where the actual content starts — usually what you want).
+- `$` — end of line.
+
+**Vertical/file motions:**
+- `gg` — jump to the very first line of the file.
+- `G` — jump to the very last line of the file.
+- `:N` or `NG` — jump to line number `N` (e.g., `:42` or `42G` jumps to line 42 — genuinely useful when a compiler error or `grep -n` (Chapter 6.1) points you at an exact line).
+- `Ctrl+d` / `Ctrl+u` — scroll half a screen down/up.
+- `{` / `}` — jump backward/forward by a whole **paragraph** (blank-line-separated block).
+
+**Search as movement** — this is a critical idea: in vim, **searching moves the cursor**, and once there, you can immediately combine it with an editing operator (5.5):
+- `/pattern` then `Enter` — search forward for `pattern` (vim's search uses regex, so everything from Chapter 6.1's grep patterns largely transfers directly); `n` repeats the search forward, `N` repeats it backward.
+- `?pattern` — search backward.
+- `*` — search forward for the **word currently under the cursor**, instantly — one of the most-used vim shortcuts in practice, since you almost never want to type out a word you're already looking at.
+- `f x` / `t x` — jump forward on the **current line** to the next literal character `x` (`f` lands ON it, `t` lands just BEFORE it); `F`/`T` do the same backward. `;` repeats the last `f`/`t`, `,` reverses it.
+- `%` — jump to the matching bracket/parenthesis/brace — extremely useful for navigating code and config files.
+
+### Editing: the operator + motion grammar (this is the actual key to vim)
+
+Here is the single idea that turns vim from "a list of shortcuts to memorize" into something you can *derive on the fly*: normal-mode editing follows a **grammar**, exactly like a sentence — **operator + motion = action**. Once you know a handful of operators and a handful of motions (which you already have, from 5.4), you can combine *any* operator with *any* motion and it does exactly what you'd expect, without memorizing the combination as a separate command.
+
+```
+   OPERATOR          +          MOTION          =           RESULT
+  ┌─────────┐                 ┌─────────┐               ┌──────────────────┐
+  │    d    │  (delete)       │    w    │  (word)       │  dw = delete to   │
+  │    c    │  (change)   +   │    $    │  (end of line)│      next word    │
+  │    y    │  (yank/copy)    │    j    │  (down a line)│                   │
+  └─────────┘                 └─────────┘               └──────────────────┘
+
+        Examples, read as "OPERATOR the text covered by MOTION":
+
+        d  w    →  delete   [to start of next word]
+        d  $    →  delete   [to end of line]
+        c  i"   →  change   [inside the quotes]
+        y  y    →  yank     [the whole line]  (operator doubled = "whole line")
+        d  d    →  delete   [the whole line]
+        >  }    →  indent   [to end of paragraph]
+```
+
+The three operators you'll use constantly:
+- **`d`** (delete) — deletes the text covered by the motion, and **also copies it** to the unnamed register (so a delete doubles as a cut, ready to paste — see 5.7).
+- **`c`** (change) — deletes the text covered by the motion **and drops you into Insert mode** immediately after, ready to type the replacement. Think of `c` as "delete, then let me type."
+- **`y`** (yank) — copies the text covered by the motion, without deleting anything.
+
+Doubling any operator (`dd`, `cc`, `yy`) is shorthand for "apply this operator to the **whole current line**."
+
+A count works on either side and multiplies: `3dw` (delete 3 words) and `d3w` (same thing) both work; `2dd` deletes 2 lines.
+
+**Beyond `d`/`c`/`y`, the standalone single-key edits** (no motion needed — they act immediately):
+- `x` — delete the single character under the cursor (shorthand for `dl`).
+- `X` — delete the character before the cursor.
+- `r` then a character — replace just the character under the cursor with the one you type next, staying in Normal mode.
+- `R` — enter Replace mode: typing overwrites existing characters instead of inserting, until `Esc`.
+- `J` — join the current line with the next one (removing the newline between them, inserting a space).
+- `~` — toggle the case of the character under the cursor.
+- **`u`** — undo the last change; **`Ctrl+r`** — redo. Vim's undo history is deep (many steps) and, unlike some editors, undo itself is undoable via redo — you can move freely back and forth.
+- **`.`** — **repeat the last change**. This is disproportionately powerful: make one edit (say, `cw` to change a word), move somewhere else, press `.`, and the exact same edit happens again at the new cursor position — a huge fraction of real vim speed comes from combining a precise motion, one edit, and repeated `.` presses instead of retyping the same edit repeatedly.
+
+### Text objects: editing by *structure*, not just position
+
+**Text objects** extend the operator+motion grammar with units that understand the *structure* of what's around your cursor — a word, a quoted string, a set of parentheses — regardless of exactly where inside that structure your cursor currently sits. They always take the form `i` (inner — the contents only) or `a` (a/around — the contents **plus** the surrounding delimiters), followed by a structure letter:
+
+```
+        function(  "hello world"  ,  42  )
+                    ▲
+              cursor is HERE, anywhere inside the quotes
+
+    ci"  →  changes:     function(  ""  ,  42  )     ← quotes KEPT, contents replaced
+                                     ▲ cursor now here in insert mode
+
+    ca"  →  changes:     function(  ,  42  )         ← quotes REMOVED along with contents
+```
+
+| Text object | Meaning |
+|---|---|
+| `iw` / `aw` | inner word / a word (aw includes trailing whitespace) |
+| `i"` / `a"` | inside double quotes / including the quotes (same idea for `i'`/`a'`, `` i` ``/`` a` ``) |
+| `i(` `ib` / `a(` `ab` | inside parentheses / including the parens (also `i)`, both work identically) |
+| `i{` `iB` / `a{` `aB` | inside curly braces / including the braces |
+| `i[` / `a[` | inside square brackets / including the brackets |
+| `ip` / `ap` | inner paragraph / a paragraph (including trailing blank line) |
+| `it` / `at` | inside an HTML/XML tag / including the tags — e.g. useful editing config XML |
+
+The reason this matters so much for real editing speed: **your cursor does not need to be at the boundary of anything.** If your cursor is anywhere inside a quoted string, anywhere inside a function call's parentheses, `ci"` or `di(` does the right thing without you first navigating to an exact character — this is precise, structural editing, not character-counting.
+
+### Visual mode: select first, then act
+
+Visual mode flips the grammar around: instead of "operator then motion," you **select** a region first (using the exact same motions from 5.4, now extending a highlighted selection instead of just moving), then apply an operator to whatever's selected.
+
+```
+  NORMAL mode grammar:   [operator] + [motion]           →  dw
+  VISUAL mode grammar:   [enter visual] + [motion(s) to select] + [operator]  →  v  e  d
+```
+
+Three flavors, entered from Normal mode:
+- **`v`** — **characterwise** visual: selection grows character by character as you move.
+- **`V`** — **linewise** visual: selection grows whole line by whole line — ideal for "delete/copy/indent these 5 lines."
+- **`Ctrl+v`** — **blockwise (column) visual**: selection is a rectangular block, independent per line — this is the one most editors *cannot* do at all, and it's genuinely powerful:
+
+```
+  Deleting a common prefix from every line (e.g., stripping "    " indentation,
+  or a log-line timestamp) with a column-block selection:
+
+  [2024-08-20] ERROR: connection refused         [2024-08-20] ─┐
+  [2024-08-20] ERROR: timeout                     [2024-08-20]  ├─ Ctrl+v, move
+  [2024-08-20] WARN:  retry attempt                [2024-08-20] ─┘  down + right
+                                                                     to select the
+       Ctrl+v, select the block, then  d                            BLOCK, then
+       deletes that exact rectangle from EVERY                      one `d` removes
+       selected line simultaneously:                                it from all lines
+                                                                      at once
+  ERROR: connection refused
+  ERROR: timeout
+  WARN:  retry attempt
+```
+
+Once a selection is active, most operators from 5.5 apply directly to it: `d` deletes the selection, `y` yanks it, `c` changes it, `>`/`<` indent/outdent it, `gu`/`gU` lowercase/uppercase it. In **block** visual specifically, `I` (insert) or `A` (append) lets you type text that's inserted at the same column on **every selected line simultaneously** — e.g., commenting out a block of config lines by block-selecting the first column and pressing `I#Esc`.
+
+### Search and replace, and the global command
+
+Vim's `:s` (substitute) command is `sed`-like, and once you've internalized it you can do precise, previewable, multi-line edits vastly faster than hand-editing:
+
+```
+:s/old/new/        →  replace the FIRST match on the CURRENT line only
+:s/old/new/g        →  replace ALL matches on the current line   (g = global on this line)
+:%s/old/new/g         →  replace ALL matches in the WHOLE FILE   (% = every line)
+:%s/old/new/gc          →  same, but ASK for confirmation before each replacement (c = confirm)
+:5,12s/old/new/g          →  replace only within LINES 5 through 12
+:%s/\d\+/[REDACTED]/g       →  regex on the LEFT side works too (here: replace every run
+                                of digits with the literal text [REDACTED] — genuinely
+                                useful for sanitizing a log file before sharing it)
+```
+```
+                  :  %   s   /  old  /  new  /  g  c
+                  │  │   │   │   │    │   │   │  │
+                  │  │   │   │   │    │   │   │  └─ flag: confirm each one
+                  │  │   │   │   │    │   │   └──── flag: all matches, not just first
+                  │  │   │   │   │    │   └──────── replacement text
+                  │  │   │   │   │    └──────────── (delimiter — can be any character,
+                  │  │   │   │   │                    e.g. use : instead of / when your
+                  │  │   │   │   │                    pattern itself contains slashes,
+                  │  │   │   │   │                    like a file path)
+                  │  │   │   │   └───────────────── pattern to find
+                  │  │   │   └───────────────────── (delimiter)
+                  │  │   └───────────────────────── substitute command
+                  │  └───────────────────────────── range: EVERY line
+                  └──────────────────────────────── enter command-line mode
+```
+
+The **global command**, `:g`, is a different, even more general tool: it runs **any** Ex command against every line matching a pattern:
+```
+:g/DEBUG/d              # delete every line containing "DEBUG" — instant log noise cleanup
+:g/^$/d                  # delete every BLANK line in the file
+:g/ERROR/normal A [!]     # append " [!]" to the end of every line containing "ERROR"
+```
+🔐 **SECURITY**: `:g/pattern/d` run against a large config or log file, opened directly over an SSH session (Chapter 21), is a genuinely common, fast way to strip noise or redact sensitive lines before copying a file's contents elsewhere — no separate `sed` invocation needed, done entirely inside the editor you already have open.
+
+### Registers, marks, and macros
+
+**Registers** are vim's version of clipboards — but there are many of them, not just one. Every `d`, `c`, and `y` from 5.5 writes to the **unnamed register** by default (accessed with a bare `p`/`P`), but you can direct any yank/delete into a **named register** (`a` through `z`) by prefixing with `"letter`:
+```
+"ayy      →  yank the current line into register a  (instead of the unnamed default)
+"ap        →  paste FROM register a
+"Ayy         →  UPPERCASE letter APPENDS to register a instead of overwriting it
+```
+This lets you hold several different pieces of copied text simultaneously — impossible with a single-clipboard editor.
+
+**Marks** let you bookmark a position and jump back to it instantly:
+```
+ma      →  set mark "a" at the current cursor position
+`a       →  jump back to exactly that position (backtick + letter)
+'a        →  jump back to the START OF THE LINE that mark is on (apostrophe + letter — less precise, often what you want)
+``          →  jump back to where you were BEFORE your last jump (two backticks — a "toggle back" shortcut)
+```
+
+**Macros** record a sequence of keystrokes and let you replay it — this is where vim genuinely outperforms almost every other editor for **repetitive, structured edits**, which is exactly the kind of editing security work involves constantly (cleaning up exported log data, reformatting a list of IOCs, normalizing a config file line by line):
+
+```
+  RECORD:  q  a   [... any normal-mode keystrokes/edits ...]   q
+           │  │                                                 │
+           │  └─ into register "a"                              └─ stop recording
+           └──── start recording a macro
+
+  PLAY:    @a          →  replay the macro stored in register a, once
+           @@           →  replay the LAST-PLAYED macro again (repeat without retyping @a)
+           10@a           →  replay the macro 10 times in a row
+```
+Worked example — you have a file with one IP address per line and need to turn each into a `ufw deny from <ip>` firewall command (Chapter 22.2):
+```
+203.0.113.5             qa  I ufw deny from <Esc> A <Esc> j q     10@a
+198.51.100.20     ──►   (record: go to start of line, insert       (replay 9 more
+203.0.113.44               "ufw deny from ", go to end of          times — now
+...                         line, move down a line, stop)          every line is
+                                                                     transformed)
+```
+becomes
+```
+ufw deny from 203.0.113.5
+ufw deny from 198.51.100.20
+ufw deny from 203.0.113.44
+...
+```
+🔐 **SECURITY**: This exact pattern — record one transformation, replay it across every remaining line with a count — is a genuinely common technique for turning a raw list of indicators (IPs, hashes, domains) pulled from a log-analysis pipeline (Chapter 6) into ready-to-use firewall rules, `grep` patterns, or YARA/Sigma-style entries, entirely inside the editor, without writing a separate script for a one-off transformation.
+
+### Buffers, windows, and multiple files
+
+Open several files at once: `vim file1.txt file2.txt file3.txt`. Each open file is a **buffer**; navigate between them with `:bn` (next buffer), `:bp` (previous), `:b2` (jump to buffer 2), `:ls` (list all open buffers).
+
+**Splits** let you see multiple buffers on screen simultaneously:
+```
+  :split (or :sp)          :vsplit (or :vsp)
+  ┌─────────────────┐      ┌─────────┬─────────┐
+  │   buffer A       │      │         │         │
+  ├─────────────────┤      │ buffer  │ buffer  │
+  │   buffer B       │      │   A     │   B     │
+  └─────────────────┘      │         │         │
+   (horizontal split)      └─────────┴─────────┘
+                             (vertical split)
+```
+Move between split windows with `Ctrl+w` followed by a direction (`h`/`j`/`k`/`l`), or `Ctrl+w` `Ctrl+w` to cycle through them. A common real workflow: split-open a config file and its corresponding log file side by side (`:vsp /var/log/nginx/error.log`) to correlate a change with its effect without leaving the editor.
+
+### Configuration, and the trick every sysadmin eventually needs
+
+Vim reads `~/.vimrc` on startup for personal settings. A minimal, genuinely useful starting config:
+```vim
+set number          " show line numbers (matches what grep -n / error messages report)
+set relativenumber   " show line numbers RELATIVE to the cursor -- makes counts like 5dd trivial to aim
+syntax on              " syntax highlighting
+set hlsearch            " highlight all matches of the current search
+set ignorecase           " case-insensitive search...
+set smartcase              " ...unless the search pattern itself contains an uppercase letter
+```
+
+**Why vim specifically, one more time**: recall from Chapter 5.2 that `vi`/`vim` ships on essentially every Unix-like system by default — and note that `visudo` (Chapter 9.3) and `crontab -e` (Chapter 14.6) both open your `$EDITOR`, which defaults to `vi`/`vim` on most systems. Everything in this section — modes, motions, operators, text objects, `:%s`, macros — is therefore not optional trivia for a Linux security professional; it's the editor you will be handed, with no alternative, at some of the most privileged, highest-stakes editing moments you'll encounter (editing `/etc/sudoers`, a live firewall script, a crontab under time pressure during an incident).
+
+📝 **EXERCISE F1**: Create a file with 10 lines, each containing a fake IP address (one per line, anything like `10.0.0.` + a number). Using only what this section taught: (1) use `V` + `j` a few times + `d` to delete a block of 3 lines; (2) undo that with `u`; (3) use `:%s/10\.0\.0\./192.168.1./g` to rewrite every line's prefix; (4) record a macro that prepends `ufw deny from ` to one line and replay it across the rest with a count; (5) finally, use `dd` on the first line, then `p` to paste it back one line lower, confirming you understand exactly what `d`/`p`/registers did.
