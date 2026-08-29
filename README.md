@@ -230,7 +230,25 @@ You'll encounter distros grouped into a few major "families," differing mainly i
 
 Security-focused distros like **Kali Linux** and **Parrot OS** are Debian-based distros with a huge collection of pentesting tools preinstalled — they are not a fundamentally different kernel or OS, just Debian with a different default toolset and some default configuration changes (e.g., running as root by default in older Kali versions, since changed).
 
-📝 **EXERCISE 1**: Open a terminal on your Linux system. Run `echo $0` — this prints the name of your current shell. Then run `cat /etc/os-release` — this prints identifying information about your distro. You'll use both of these commands again properly in Chapter 30.
+### 1.5 Kernel modules: extending the kernel without rebooting
+
+Chapter 1.2 drew a hard line between kernel space and user space. **Kernel modules** (also called **LKMs — Loadable Kernel Modules**) are the one deliberate, controlled way to add code to the *kernel itself* — device drivers, filesystem support, network protocols — while the system is running, without recompiling or rebooting.
+
+```
+$ lsmod                        # list currently loaded modules
+Module                  Size  Used by
+nvidia               12345678  2
+usb_storage             98304  0
+
+$ sudo modprobe usb_storage     # LOAD a module (and its dependencies) by name
+$ sudo rmmod usb_storage          # UNLOAD a module (fails if it's in use)
+$ modinfo usb_storage               # show a module's description, params, and author BEFORE loading it
+```
+`modprobe` is preferred over the older `insmod` because it resolves and loads a module's **dependencies** automatically (the same problem `apt`/`dnf`, Chapter 15, solve for packages); `insmod` loads exactly one module file with no dependency resolution, and you'll mostly see it in low-level driver-development contexts rather than routine administration.
+
+🔐 **SECURITY**: A kernel module runs with **full kernel-space privilege** (Chapter 1.2) — there is no capability system, no namespace, no MAC policy (Chapter 27) that can contain it, because it *is* the kernel once loaded. This makes malicious kernel modules one of the most powerful persistence and concealment mechanisms available on Linux: a **rootkit** implemented as a kernel module can hide processes, files, and network connections from every tool this book has taught you (`ps`, `ls`, `ss`) by intercepting the very syscalls those tools rely on — the tampering happens *underneath* user space entirely. This is precisely why modern kernels support **module signing**: a kernel configured to require signed modules (verifiable via `mokutil --sb-state` on a Secure-Boot-enabled system, tying back to Chapter 13.2) will refuse to load an unsigned or improperly-signed module, closing off this exact class of attack at the same trust boundary as Secure Boot itself. 🧭 **VERIFY**: `cat /proc/sys/kernel/modules_disabled` (if present) and your kernel's module-signing configuration before assuming this protection is active on a given system — many systems, especially dev/lab VMs, run with signing unenforced by default.
+
+`lsmod`'s output is itself a real, if limited, investigative tool: an unfamiliar module name, or a module loaded with no obvious corresponding hardware, is worth investigating with `modinfo` — the same "does this belong here" instinct from Chapter 2.2's FHS discussion, applied one layer deeper.📝 **EXERCISE 1**: Open a terminal on your Linux system. Run `echo $0` — this prints the name of your current shell. Then run `cat /etc/os-release` — this prints identifying information about your distro. You'll use both of these commands again properly in Chapter 30. Then run `lsmod | head` and pick one loaded module — use `modinfo` to find out what it's for.
 
 ---
 
@@ -438,7 +456,26 @@ Now the practical toolbox, all building on the concepts above.
 
 **`rmdir`** — removes a directory only if it is *empty*; a safer, more deliberate alternative to `rm -r` for directories.
 
-📝 **EXERCISE 3**: In your home directory, run `mkdir -p lab/ch3`, `cd lab/ch3`, `touch a.txt`, `ln a.txt b.txt` (hard link), and `ln -s a.txt c.txt` (symlink). Run `ls -li` and confirm `a.txt` and `b.txt` share an inode number while `c.txt` has a different one and shows `->`. Then run `rm a.txt` and `cat b.txt` — confirm the data still exists via the hard link. Finally run `cat c.txt` — what happens to the symlink, and why? (Answer: it breaks, because it referenced the *name* `a.txt`, not the inode.)
+### 3.5 Beyond rwx: `chattr`/`lsattr` and the immutable bit
+
+Chapter 7 will cover the standard rwx permission model in full — but that model isn't the only file-level protection available at the filesystem layer. **Extended attributes**, set with `chattr` and viewed with `lsattr`, add flags that constrain what can be done to a file **regardless of ownership or permissions** — even root can't bypass some of them without first removing the flag.
+
+```
+$ lsattr myfile.txt
+----i---------e------- myfile.txt
+
+$ sudo chattr +i myfile.txt        # set the IMMUTABLE flag
+$ rm myfile.txt
+rm: cannot remove 'myfile.txt': Operation not permitted
+$ sudo chattr -i myfile.txt          # must EXPLICITLY remove the flag before it can be deleted again
+```
+The **immutable (`i`)** flag is the one worth knowing well: while set, a file **cannot be modified, deleted, renamed, or linked to** — by anyone, including root acting normally through the standard `rm`/`mv`/`open`-for-write path. This is a genuinely different, stronger guarantee than any `chmod` combination (Chapter 7) can offer, because standard permissions are checked by the same DAC logic root is generally exempt from (Chapter 9.1) — `chattr +i` sits at a lower, filesystem-driver level that doesn't have that exemption built in the same way.
+
+🔐 **SECURITY**: this cuts both ways, and both directions matter for a security student:
+- **Defensively**, `chattr +i` on a critical, rarely-changed file (a hardened `/etc/passwd`, a known-good binary you want to preserve as a reference) is a lightweight, real tamper-resistance control — worth knowing as an option, though it also means *legitimate* administration (a password change, a package upgrade touching that file) will start failing with a confusing "permission denied" until someone remembers to `chattr -i` first.
+- **Offensively/defensively-relevant**, an attacker who gains root can use `chattr +i` on their own backdoor or log-tampering artifact to make it **resist casual deletion** even by a responder who *also* has root — if `rm` mysteriously fails with "Operation not permitted" on a file you're certain you have permission to delete, `lsattr` on it, before anything else, is the right next move.
+
+🧭 **VERIFY**: not every filesystem type supports extended attributes identically — `chattr`'s flag set is primarily an ext2/3/4 feature; behavior on other filesystems (Btrfs, XFS, network filesystems) varies, so confirm support on your specific filesystem (Chapter 16) rather than assuming `chattr` behaves uniformly everywhere.📝 **EXERCISE 3**: In your home directory, run `mkdir -p lab/ch3`, `cd lab/ch3`, `touch a.txt`, `ln a.txt b.txt` (hard link), and `ln -s a.txt c.txt` (symlink). Run `ls -li` and confirm `a.txt` and `b.txt` share an inode number while `c.txt` has a different one and shows `->`. Then run `rm a.txt` and `cat b.txt` — confirm the data still exists via the hard link. Finally run `cat c.txt` — what happens to the symlink, and why? (Answer: it breaks, because it referenced the *name* `a.txt`, not the inode.) Finally, `chattr +i` a test file, attempt to delete it, then `chattr -i` and confirm deletion now succeeds.
 
 ---
 
@@ -611,7 +648,26 @@ $ { echo "=== Scan started ==="; date; nmap -sV target; echo "=== Scan finished 
 ```
 The `{ }` form runs in your **current shell** (any variable it sets persists afterward); the `( )` form runs in a **subshell** (a fresh child process — anything it sets, like a `cd` or a variable, disappears once the subshell exits, leaving your current shell untouched). Use `( )` specifically when you want isolation — e.g., `(cd /tmp && rm -rf staging/*)` changes directory *only inside that subshell*, guaranteeing your own shell's working directory is unaffected even if something inside goes wrong.
 
-📝 **EXERCISE 4a**: Build one pipeline that (1) finds every `.log` file under `/var/log` modified in the last 7 days, (2) safely passes them through `xargs` (using the `-print0`/`-0` pairing) to `wc -l` each one, and (3) uses `tee` so the results are both shown on screen and saved to `~/log_line_counts.txt`.
+### 4.8 The special device files you'll use constantly: `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`
+
+Chapter 2.2's FHS table introduced `/dev` as holding device files (Chapter 3.1's device file types). A handful of **virtual** devices there aren't real hardware at all, but are used constantly enough in scripting and security work that they deserve a direct explanation now that you understand redirection (4.2).
+
+```
+$ command > /dev/null              # DISCARD stdout entirely — writes succeed, data goes nowhere
+$ command 2>/dev/null                # discard only stderr (you've used this pattern since Chapter 6.2)
+$ command > /dev/null 2>&1             # discard BOTH streams — total silence
+
+$ head -c 100 /dev/zero > blank.bin      # produce exactly 100 bytes of \x00 — useful for creating
+                                            # fixed-size test files or zeroing out a region
+
+$ head -c 32 /dev/urandom | xxd            # 32 random bytes, hex-dumped
+```
+
+- **`/dev/null`** — the "bit bucket." Anything written to it simply vanishes; anything read from it immediately returns end-of-file. You've been using it implicitly since Chapter 6's `2>/dev/null` pattern — now you know exactly what it is: a real device file, not shell magic.
+- **`/dev/zero`** — an infinite stream of null (`\x00`) bytes. Used for generating fixed-size blank files, wiping small regions of data, or feeding a predictable input to something that needs bytes but not *specific* bytes.
+- **`/dev/random`** and **`/dev/urandom`** — both provide random bytes drawn from the kernel's entropy pool, but with an important, exam-and-practice-relevant difference: historically, `/dev/random` would **block** (pause, producing no output) if the kernel judged its entropy pool too depleted to guarantee cryptographic-quality randomness, while `/dev/urandom` never blocks, reusing its internal state via a cryptographically secure pseudo-random generator once initially seeded. 🧭 **VERIFY**: this exact blocking behavior has evolved across kernel versions — modern Linux kernels have significantly changed `/dev/random`'s blocking characteristics, and current guidance from the Linux kernel documentation itself now generally recommends `/dev/urandom` for virtually all purposes, including cryptographic key generation, once the system has passed initial boot-time seeding. Don't assume older advice you find elsewhere ("always use `/dev/random` for real crypto") still reflects your specific kernel's actual behavior — check `man 7 random` on the system in question.
+
+🔐 **SECURITY**: `/dev/urandom` is what most cryptographic tools and libraries actually draw from under the hood (directly or via a wrapping syscall like `getrandom()`) — poor-quality randomness at the OS level undermines every cryptographic operation built on top of it (key generation, nonces, session tokens), which is exactly why this pair of device files, easy to overlook as "just more files in `/dev`," is worth understanding precisely rather than treating as interchangeable.📝 **EXERCISE 4a**: Build one pipeline that (1) finds every `.log` file under `/var/log` modified in the last 7 days, (2) safely passes them through `xargs` (using the `-print0`/`-0` pairing) to `wc -l` each one, and (3) uses `tee` so the results are both shown on screen and saved to `~/log_line_counts.txt`. Then generate a 16-byte random hex string with `head -c 16 /dev/urandom | xxd -p` — a realistic way to generate a random token or test value from the shell.
 
 ---
 
@@ -919,6 +975,49 @@ $ grep -rl "eval(" /var/www --include="*.php" | xargs -I{} ls -la {}
 ```
 Stage 1 (`grep -rl`) finds *which files* contain a suspicious pattern (`-l` = filenames only, from Chapter 6.1); stage 2 (`xargs`) takes that list of filenames and runs a **second** command against each one — here, getting detailed metadata (owner, permissions, timestamp — Chapters 7 and 26) on every flagged file in one pipeline, without manually copy-pasting filenames between commands.
 
+### 6.8 `sed` and `awk`: grep's two constant pipeline partners
+
+You've built pipelines like `grep ... | sort | uniq -c | sort -rn` throughout this chapter. In real-world use, two more tools appear in that same pipeline position almost as often as `grep` itself — worth a working introduction now, even though full mastery of either is its own book.
+
+**`sed`** ("stream editor") applies text transformations to every line of input, most commonly for substitution:
+```
+$ sed 's/old/new/' file.txt         # replace the FIRST match per line (same semantics as vim's :s, Appendix F)
+$ sed 's/old/new/g' file.txt          # replace ALL matches per line ('g' = global, same idea as vim's :s///g)
+$ sed -i 's/old/new/g' file.txt         # -i = edit the file IN PLACE (⚠ no undo — test without -i first)
+$ sed -n '5,10p' file.txt                 # -n suppresses default output; 'p' on lines 5-10 prints ONLY those
+$ sed '/DEBUG/d' access.log                 # delete every line matching a pattern (the non-interactive
+                                              # equivalent of vim's :g/DEBUG/d from Appendix F)
+```
+The mental model: `sed` reads input **one line at a time**, applies your command to each, and prints the result — it's `grep`'s filtering idea extended to *transforming* lines, not just selecting them.
+
+**`awk`** is a full pattern-scanning and field-processing language, but 90% of its everyday security/sysadmin use is one idiom: splitting each line into whitespace-delimited **fields** (`$1`, `$2`, ... and `$0` for the whole line) and acting on specific ones:
+```
+$ awk '{print $1}' access.log            # print just the FIRST field of every line (e.g., the source IP
+                                            # in a standard access log format)
+$ ps aux | awk '{print $2, $11}'           # print PID and COMMAND columns from `ps aux` output —
+                                              # far more precise than eyeballing columns
+$ awk -F: '{print $1}' /etc/passwd           # -F sets a CUSTOM field separator — here, colon,
+                                                # extracting just usernames from Chapter 8.2's file
+$ awk '$3 == "401" {print $1}' access.log      # CONDITIONAL: print field 1 only where field 3 equals "401"
+```
+
+```
+   grep "Failed password" auth.log | awk '{print $(NF-3)}' | sort | uniq -c | sort -rn
+        │                              │
+    Chapter 6.1's                 NF = "Number of Fields" — a BUILT-IN awk variable.
+    filtering step,               $(NF-3) means "the field 3 positions before the
+    same as before                last one" — useful when the field you want is a
+                                   FIXED DISTANCE from the end of the line, even if
+                                   the total field count varies slightly between lines
+                                   (a common, genuinely useful awk trick for log parsing)
+```
+
+**When to reach for which tool** — a fast decision guide, now that you know all three:
+- Need to know **whether** a pattern exists, or **which lines** contain it → `grep` (6.1).
+- Need to **change** text (substitute, delete matching lines) across a file or stream → `sed`.
+- Need to work with specific **columns/fields** of structured-ish text (logs, `ps` output, `/etc/passwd`) → `awk`.
+
+They compose freely, and real pipelines routinely chain two or all three — `grep` to narrow down, `awk` to extract a field, `sort`/`uniq -c` to rank, exactly extending the pattern from 6.7's worked pipeline.
 📝 **EXERCISE 6a**: Using only `grep -E` (extended mode), write a single pattern that matches a line containing either an IPv4 address **or** the literal word `unauthorized`, case-insensitively. Then take the SUID-binary list you saved in Exercise 6, and use `grep -v` to produce a second list showing only the binaries that are **not** `/usr/bin/passwd` or `/usr/bin/sudo` (i.e., filter out the two well-known, expected entries so only unusual ones remain) — this is precisely the kind of noise-reduction step a real SUID audit (Chapter 25.2) starts with.
 
 ---
@@ -1267,7 +1366,37 @@ $ sudo gpasswd -d newuser developers        # remove newuser from the developers
 
 **`su`** ("switch user") starts a new shell as another user, prompting for *that user's* password: `su - alice` (the `-` gives you a full login-like environment for `alice`, including her home directory and shell config — omitting it keeps your current environment, which usually is not what you want). `su` with no username defaults to `root`.
 
-📝 **EXERCISE 8**: On a lab/VM system (never on a production box), create a test user with `useradd -m -s /bin/bash labuser`, set a password, add them to a custom group you create, and verify with `id labuser`. Inspect `/etc/passwd` and `/etc/group` before and after to see exactly what changed.
+### 8.6 Login history and account aging: `last`, `lastb`, `who`, `w`, `chage`
+
+Chapter 8.2–8.3 covered *who an account is*. This section covers *when and how accounts have actually been used* — a direct extension of the same investigative instinct Chapter 6 introduced, now pointed at authentication history specifically.
+
+```
+$ last                    # successful logins, most recent first — reads /var/log/wtmp
+$ last -a telos              # filter to one user
+$ lastb                        # FAILED login attempts — reads /var/log/btmp (⚠ often requires root to read)
+$ lastlog                        # last login time PER USER, including accounts that have NEVER logged in
+$ who                              # who is logged in RIGHT NOW, and from where
+$ w                                  # like `who`, plus what each session is currently running
+```
+```
+$ last
+telos    pts/0        203.0.113.5      Wed Aug 20 09:15   still logged in
+telos    pts/0        192.168.1.50     Tue Aug 19 14:02 - 14:45  (00:43)
+reboot   system boot  5.15.0-91-generic Tue Aug 19 08:00
+```
+Each line shows the account, terminal, **source address** (directly reusable with Chapter 18.1's private-vs-public range knowledge to spot an unexpected external login), and session duration — and `reboot` entries mark exactly when the system restarted, which is itself often forensically significant (Chapter 23.6's log-tampering discussion flagged unexpected reboots as a red flag; `last | grep reboot` is the direct tool for that check).
+
+🔐 **SECURITY**: `lastb` (failed logins) and `last` (successful logins), read together, are one of the fastest ways to sanity-check for brute-force activity or an unexpected successful login following a burst of failures — precisely the kind of correlation Chapter 24.5's incident-timeline methodology asks you to build, now with a purpose-built tool instead of grepping `auth.log` by hand every time. `lastlog` is particularly useful for **spotting dormant or unused accounts** during an audit — an account showing `**Never logged in**` that you didn't expect to exist is worth investigating on its own.
+
+**Account aging and locking**, closing the loop on account lifecycle from Chapter 8.5:
+```
+$ sudo chage -l telos           # show password aging info: last change, expiry, warning period
+$ sudo chage -M 90 telos          # force a password change at most every 90 days
+$ sudo passwd -l telos              # LOCK an account (prefixes the password hash, blocking password auth)
+$ sudo usermod -L telos               # equivalent way to lock an account
+$ sudo passwd -u telos                  # unlock it again
+```
+Locking an account (rather than deleting it) is the standard move when offboarding a user or suspending access pending investigation — it preserves the account's ownership records (files, cron jobs, `id` history) for review while immediately blocking new password-based logins. 🧭 **VERIFY**: locking via `passwd -l` blocks *password* authentication specifically — it does **not** by itself disable SSH key-based login (Chapter 21.2) for that account; a full account suspension needs both steps considered together.📝 **EXERCISE 8**: On a lab/VM system (never on a production box), create a test user with `useradd -m -s /bin/bash labuser`, set a password, add them to a custom group you create, and verify with `id labuser`. Inspect `/etc/passwd` and `/etc/group` before and after to see exactly what changed. Then run `last`, `lastlog`, and (with `sudo`) `lastb` on your own system, and identify at least one real entry each command shows.
 
 ---
 
@@ -1447,6 +1576,26 @@ $ alias grep='grep --color=auto'
 ```
 Defined in `~/.bashrc` to persist across sessions. Aliases are simple text substitution done by the shell itself before execution — they don't work inside non-interactive scripts by default and don't take arguments the way a function or script would (for anything more complex than a straight substitution, write a shell function or a script instead, Chapter 12).
 
+### 10.4 Shell history: `.bash_history`, and why it's forensically significant in both directions
+
+Every interactive command you run in Bash is, by default, recorded — first in memory for the duration of your session, then written out to `~/.bash_history` when the shell exits cleanly (or periodically, depending on configuration). This is convenient (press `↑` to recall a previous command, or search with `Ctrl+R`) and, for a security student, worth understanding precisely rather than taking for granted.
+
+```
+$ history                    # show your CURRENT session's recorded commands, numbered
+$ history | grep ssh           # search your own command history — a real, everyday use of Chapter 6.1
+$ !423                           # re-run history entry number 423 (use with care — confirm it first)
+$ echo $HISTSIZE                   # how many commands are kept IN MEMORY for this session
+$ echo $HISTFILESIZE                 # how many commands are kept in the ON-DISK history FILE
+$ echo $HISTCONTROL                    # e.g. "ignoredups" (skip immediate duplicates) or
+                                          # "ignorespace" (skip commands starting with a space —
+                                          # a deliberate way to keep ONE sensitive command out of history)
+```
+
+🔐 **SECURITY — this cuts both ways, and you should recognize both directions**:
+- **As an investigator**: `~/.bash_history` (and the equivalent for other shells, e.g. `~/.zsh_history`) is a genuinely valuable artifact during incident response — commands an attacker ran interactively (after gaining a shell, before automating anything) often land here in plaintext, including reconnaissance commands, download attempts, and sometimes even credentials typed directly on the command line (a bad but common practice). Checking it is a standard, fast step, alongside the log sources from Chapter 24.5.
+- **As the thing being investigated**: exactly because of the above, a `~/.bash_history` that's unexpectedly *short*, missing entirely, or has a suspicious gap in its timestamps (if `HISTTIMEFORMAT` is set to record them) is itself a red flag — Chapter 24.6 already named this specifically as a track-clearing indicator; you now know the exact mechanism (`unset HISTFILE`, `history -c`, or simply not letting the shell exit cleanly) an attacker would use to suppress it, which is what makes its *absence* meaningful rather than just "normal cleanliness."
+
+**A common, deliberate technique worth knowing**: prefixing a sensitive command with a leading space (` some_command --password=x`) causes it to be skipped from history entirely if `HISTCONTROL` includes `ignorespace` — genuinely useful for keeping a one-off secret out of a persistent file, but also exactly the mechanism to look for evidence of if you suspect deliberate history evasion rather than accidental gaps.
 📝 **EXERCISE 10**: Add an alias to your `~/.bashrc` for `grep --color=auto -n`, reload your shell config with `source ~/.bashrc` (this re-reads the file into your *current* shell without needing to open a new terminal), and confirm it works. Then run `echo $PATH`, and identify, directory by directory, whether any of them would be writable by a non-root user on a default system (they generally should not be).
 
 ---
@@ -1533,6 +1682,41 @@ The signals you must know:
 
 The crucial distinction to internalize: **`SIGTERM` asks; `SIGKILL` forces.** Always try `SIGTERM` first (`kill PID`) and reach for `SIGKILL` (`kill -9 PID`) only if the process doesn't respond — an unresponsive process killed with `SIGKILL` gets no chance to clean up, which can corrupt data it was mid-write on, or leave lock files behind.
 
+### 11.5 Heredocs and herestrings: feeding multi-line input inline
+
+Chapter 4.2 covered `<` for redirecting stdin from a file. A **heredoc** does something related but different: it lets you write **multiple lines of literal text directly in your command or script**, which the shell then feeds to the command's stdin as if it had come from a file — without ever creating one.
+
+```bash
+$ cat <<DELIM
+This is line one.
+This is line two, and $HOME still expands normally.
+DELIM
+```
+```
+   cat <<DELIM
+        │
+        └── "read stdin from the following lines, until you see
+             a line containing EXACTLY the token DELIM"
+
+   This is line one.        ┐
+   This is line two...       ├── all of this becomes cat's STDIN
+   DELIM ◄── terminator,     ┘    (the word is a CONVENTION you choose —
+           not itself sent            EOF is common, but 'END', 'DONE',
+           to cat                     anything works, as long as
+                                       start and end match)
+```
+The terminator word is arbitrary — `EOF` is the overwhelmingly common convention, but any consistent token works. Two variants worth knowing:
+- `<<'DELIM'` (terminator **quoted**) — disables variable/command expansion inside the block entirely, treating it as fully literal text (the heredoc equivalent of Chapter 11.2's single-quote behavior).
+- `<<-DELIM` — allows the closing terminator line to be indented with **tabs** (not spaces), useful for keeping a heredoc visually indented to match surrounding script code without breaking the terminator match.
+
+A **herestring** (`<<<`) is the same idea compressed to a single line, for when you just need to feed one string to a command's stdin without the ceremony of a full heredoc block:
+```
+$ wc -w <<< "how many words is this"
+5
+$ grep "root" <<< "$(cat /etc/passwd)"     # feed a variable's content directly as stdin
+```
+
+🔐 **SECURITY / PRACTICAL USE**: heredocs are the standard way to embed a multi-line config file, SQL query, or remote script **inline** in an automation script without a separate template file — e.g., running a whole block of commands on a remote machine in a single SSH session (Chapter 21.6) by piping a quoted heredoc into `ssh user@host`, or generating a config file with `cat <<DELIM > /etc/app/config.conf` as a readable alternative to a long chain of `echo >>` lines. As with any templated text, be careful with an **unquoted** heredoc terminator that interpolates a variable containing untrusted input — the same injection-style caution from Chapter 11.2 and Chapter 12.10 applies here too.
 📝 **EXERCISE 11**: Run `sleep 300 &` to start a harmless background job. Use `jobs` to see it listed, `kill %1` to send it `SIGTERM` and confirm (via `jobs`) it stopped. Then start another `sleep 300 &`, note its PID with `jobs -l` or `ps`, and practice `kill -9 <PID>` versus plain `kill <PID>` — both will work on `sleep` since it doesn't specifically handle termination signals, but understand *why* professionals still default to trying the polite signal first on real services.
 
 ---
@@ -2161,7 +2345,38 @@ Format (five time fields, then the command):
 
 🔐 **SECURITY**: Scheduled tasks (cron and systemd timers alike) are one of the **most common real-world persistence mechanisms** — an attacker with write access to any crontab, or to `/etc/cron.d/`, can plant a job that periodically re-establishes their access even if their original foothold (e.g., a web shell) is cleaned up. Reviewing all crontabs (`crontab -l` for each user, plus `/etc/crontab`, `/etc/cron.d/*`, and the `cron.{hourly,daily,weekly,monthly}` directories) and all enabled systemd timers (`systemctl list-timers`) is a standard IR and hardening checklist item.
 
-📝 **EXERCISE 14**: Run `systemctl list-units --type=service --state=running` and pick three services you don't recognize; use `systemctl status <name>` and `man <name>` (if available) to figure out what each does. Create a harmless cron job (`crontab -e`, add a line that appends the date to a file in your home directory every minute) and verify with `tail -f` (Chapter 5.1) that it's actually firing.
+### 14.7 Sandboxing a service directly in its unit file
+
+Chapter 14.5 showed a basic unit file with `User=` for least-privilege (Chapter 9.1). systemd goes considerably further: a modern unit file can apply **kernel-enforced sandboxing directives** to a service — restricting its filesystem view, privilege, and kernel surface — without needing a separate container runtime (Chapter 26) at all.
+
+```ini
+[Service]
+ExecStart=/usr/bin/python3 /opt/myapp/app.py
+User=appuser
+
+NoNewPrivileges=true        # this process (and anything it execs) can NEVER gain
+                             # more privilege than it starts with — directly closes
+                             # off SUID-based escalation paths (Chapter 7.8, 25.2)
+                             # for this service specifically
+ProtectSystem=strict          # mount /usr, /boot, and /etc READ-ONLY for this service
+ProtectHome=true                # deny access to /home, /root, /run/user entirely
+PrivateTmp=true                   # give the service its OWN /tmp, invisible to other
+                                    # processes — directly mitigates the /tmp
+                                    # symlink-race class of attack from Chapter 3.3
+ReadWritePaths=/opt/myapp/data       # explicitly ALLOWLIST the one path it actually
+                                       # needs to write to, despite ProtectSystem above
+```
+```
+   WITHOUT sandboxing directives:        WITH the directives above:
+
+   compromised service process           compromised service process
+   can read/write anywhere ITS            can ONLY write to
+   UID/permissions (Ch.7) allow           /opt/myapp/data — everything
+                                            else is read-only or invisible,
+                                            ENFORCED BY THE KERNEL, not just
+                                            by convention or DAC permissions
+```
+🔐 **SECURITY**: this is genuinely important to recognize as a **distinct, additional layer** from everything else in this book's access-control story — it isn't DAC (Chapter 7), it isn't `sudo` (Chapter 9), and it isn't MAC (Chapter 27), though it's philosophically closest to MAC's "confine even a fully-authenticated process" spirit. `systemd-analyze security <unit>` scores a running service's unit file against exactly this checklist and flags directives you haven't set — a genuinely fast, practical hardening review for any service you manage, and worth running against every custom unit file you write from now on. 🧭 **VERIFY**: the full set of these directives (there are dozens beyond the four shown here — `ProtectKernelModules=`, `RestrictAddressFamilies=`, `CapabilityBoundingSet=` tying directly back to Chapter 25.3's capabilities) and their exact defaults have expanded across systemd versions — check `man systemd.exec` on your specific system rather than assuming every directive here is available on an older systemd release.📝 **EXERCISE 14**: Run `systemctl list-units --type=service --state=running` and pick three services you don't recognize; use `systemctl status <name>` and `man <name>` (if available) to figure out what each does. Create a harmless cron job (`crontab -e`, add a line that appends the date to a file in your home directory every minute) and verify with `tail -f` (Chapter 5.1) that it's actually firing. If you have a custom unit file (or create a small test one), run `systemd-analyze security <unit>` against it and read its recommendations.
 
 ---
 
@@ -2346,6 +2561,34 @@ System-wide (not per-process) files under `/proc` include `/proc/cpuinfo`, `/pro
 
 **`/sys`** is a second virtual filesystem, introduced more recently than `/proc`, exposing kernel information about devices, drivers, and kernel subsystems in a more consistently structured way (organized by device/subsystem hierarchy rather than `/proc`'s more historically ad-hoc layout). You'll interact with it less directly day-to-day than `/proc`, but it's the modern, canonical place the kernel exposes hardware/driver state — e.g., `/sys/class/net/` lists network interfaces (relevant again in Chapter 18).
 
+### 16.5 Disk encryption: LUKS and dm-crypt, briefly
+
+Chapter 13.6 mentioned "full-disk encryption" in passing as the control that protects data even if a disk is physically removed — here's what that actually is, at the level you need to recognize and reason about it (not to become an expert in it).
+
+**dm-crypt** is the kernel subsystem that does the actual block-level encryption/decryption, transparently, beneath the filesystem layer — the filesystem (ext4, etc., Chapter 16.2) has no idea it's sitting on encrypted storage at all. **LUKS** (Linux Unified Key Setup) is the standard on-disk *format* and key-management scheme built on top of dm-crypt — it's what actually stores the (encrypted) master key, salts, and metadata needed to unlock a volume with a passphrase, and it's what you'll see referenced in almost every real-world Linux disk-encryption setup.
+
+```
+   plaintext filesystem              you, or an app, read/write files
+   (ext4, etc.)                      NORMALLY — no awareness of encryption
+        │
+        ▼
+   dm-crypt (kernel)                 transparently encrypts/decrypts EVERY
+                                      block on the way to/from disk
+        │
+        ▼
+   LUKS header + encrypted           what's ACTUALLY on the physical disk —
+   data on the physical               unreadable without the passphrase/key,
+   disk/partition                      even with full physical possession of it
+```
+
+```
+$ sudo cryptsetup luksDump /dev/sdb1        # inspect a LUKS volume's header/metadata (no passphrase needed for this)
+$ sudo cryptsetup luksOpen /dev/sdb1 mydata   # unlock it — prompts for the passphrase, creates /dev/mapper/mydata
+$ sudo mount /dev/mapper/mydata /mnt            # now MOUNT the unlocked device, exactly as Chapter 16.2 taught
+$ sudo cryptsetup luksClose mydata                # lock it back up when done
+```
+
+🔐 **SECURITY**: full-disk/volume encryption via LUKS protects data specifically **at rest** — if the machine is powered off and the disk is removed or stolen, the data is unreadable without the passphrase or key. It does **not** protect data on a *running, unlocked* system — once you've `luksOpen`'d a volume and mounted it, every access control you've learned throughout this book (Chapter 7's permissions, Chapter 27's MAC) is exactly what's protecting it from that point on, same as any unencrypted disk. This distinction matters for reasoning correctly about threat models: LUKS defends against "someone has my powered-off laptop or a decommissioned drive," not against "someone has an interactive session on my already-running, already-unlocked system." 🧭 **VERIFY**: whether a given system uses LUKS at all, and how (full-disk vs. a single encrypted partition/volume), varies enormously by distro defaults and installer choices — check with `lsblk -f` (encrypted volumes typically show as `crypto_LUKS` in the filesystem-type column) rather than assuming.
 📝 **EXERCISE 16**: Run `df -h` and identify your root filesystem's usage percentage. Run `du -sh /var/log/* 2>/dev/null | sort -rh | head -5` to find your five largest log sources. Find your own shell's PID with `echo $$` (a special variable holding the current shell's own PID), then explore `/proc/$$/status` and `/proc/$$/cwd` to see your own shell process reflected back through the virtual filesystem.
 
 ---
@@ -2744,6 +2987,32 @@ $ lsof /var/log/auth.log            # which process(es) currently have this spec
 ```
 🔐 **SECURITY**: `lsof /path/to/file` is a genuinely useful IR technique when you find a suspicious file and want to know if anything is actively using it right now; `lsof -i` overlaps with `ss`'s use case but is often preferred when you want to pivot from "this user" or "this process" to "what network/file activity are they involved in," rather than starting from the port.
 
+### 19.8 `nc` (netcat): the TCP/IP "Swiss Army knife"
+
+Every tool so far in this chapter does one specific investigative job. **`nc`** (netcat) is different — it's a general-purpose tool for reading and writing raw data over TCP or UDP connections, useful for quick connectivity tests, simple file transfers, and banner grabbing, in situations where a purpose-built tool would be overkill.
+
+```
+$ nc -zv 192.168.1.10 22          # -z = "zero-I/O" scan mode (just test if the port is open,
+                                     don't send data), -v = verbose — a lightweight single-port
+                                     alternative to a full nmap scan (Appendix E) when you just
+                                     need to answer one yes/no reachability question
+$ nc 192.168.1.10 80                # connect interactively — type an HTTP request BY HAND and
+                                       watch the raw response, useful for understanding exactly
+                                       what curl (19.5) is doing underneath its convenience layer
+$ nc -l -p 4444                       # LISTEN on a port — turns your machine into a simple
+                                         TCP endpoint other tools/hosts can connect to
+```
+```
+   BANNER GRABBING — connecting to a service and reading whatever
+   it announces about itself, unprompted, on connection:
+
+   $ nc -v mailserver.example.com 25
+   Connection to mailserver.example.com 25 port [tcp/smtp] succeeded!
+   220 mail.example.com ESMTP Postfix                ◄── the SERVER volunteered
+                                                          this — software name/version,
+                                                          often more than intended
+```
+🔐 **SECURITY**: banner grabbing (above) is a real, basic reconnaissance technique — many services announce their software and version on connection, unprompted, which is exactly the kind of information Chapter 19.5 flagged for HTTP's `Server` header; `nc` lets you see the same idea across *any* TCP service, not just web servers. On the defensive side, `nc -l` is worth recognizing because it's genuinely dual-use: the same "listen on a port and pipe data" capability that makes it a handy quick-testing tool is also a common building block in unauthorized reverse-shell setups — its presence and use on a system you're investigating (check `ss -tulnp`, Chapter 19.4, for an unexpected `nc` process bound to a listening port) is worth treating as a real finding, not background noise.
 📝 **EXERCISE 19**: Run `ss -tulnp` (with `sudo` for full process visibility) on your own lab machine and, for **every** listening line, answer the analyst's checklist from 19.4 in writing. Then run `curl -I` against a website of your choice and identify the `Server` header if present. If you have `tcpdump` installed, capture 10 packets on your primary interface (`sudo tcpdump -i <iface> -c 10 -nn`) and identify at least one TCP and one UDP packet in the output.
 
 ---
@@ -2924,6 +3193,42 @@ An **SSH agent** is a background helper process that holds your decrypted privat
 
 🔐 **SECURITY**: Agent forwarding is convenient but has a real risk: if the intermediate server is compromised (or its root user is malicious/untrusted), a process there can potentially use your forwarded agent connection to authenticate as *you* to anywhere else your key grants access, for as long as your session and forwarding remain active — even though your actual private key file never left your machine. Only enable `-A` (or `ForwardAgent yes` in `~/.ssh/config`) for hosts you fully trust, and never as a blanket global default.
 
+### 21.8 SSH port forwarding (tunneling)
+
+Everything so far in this chapter used SSH for its most obvious purpose — a remote shell. SSH's encrypted, authenticated channel (Chapter 21.1) can also **carry other traffic through it**, a capability called **port forwarding** or **tunneling** — genuinely one of the highest-value SSH skills for security work, both offensive (authorized pivoting during a penetration test) and defensive (safely reaching an internal admin interface without exposing it directly).
+
+**Local forwarding (`-L`)** — make a **remote** service reachable as if it were on **your own machine**:
+```
+$ ssh -L 8080:internal-db.lab:5432 user@jumphost
+```
+```
+   YOUR machine                    jumphost                  internal-db.lab
+   localhost:8080  ──SSH tunnel──►  (has network access   ──►  :5432 (a service
+   (connect here                    to internal-db.lab,        NOT directly
+    like it's local)                 which you might not)       reachable from
+                                                                  where you are)
+```
+Now connecting to `localhost:8080` on your own machine actually reaches port `5432` on `internal-db.lab`, tunneled through `jumphost` — useful when a service is only reachable from a specific host you have SSH access to, but not directly from where you're sitting.
+
+**Remote forwarding (`-R`)** — the reverse: make **your own machine's** service reachable **from the remote side**:
+```
+$ ssh -R 9000:localhost:3000 user@remotehost
+```
+Now, connecting to `localhost:9000` **on `remotehost`** reaches port `3000` **on your machine** — useful for exposing something running on your local box (a local web server, a callback listener) to a remote network you otherwise can't be reached from directly.
+
+**Dynamic forwarding (`-D`)** — turn the SSH connection itself into a **SOCKS proxy**:
+```
+$ ssh -D 1080 user@jumphost
+```
+This is directly analogous to Chapter 20.2's Tor SOCKS proxy, but tunneled through your SSH connection instead of the Tor network — configure a browser or `proxychains` (Chapter 20.3) to use `127.0.0.1:1080`, and *all* of that tool's traffic gets routed through `jumphost`, reaching anything `jumphost` itself can reach.
+
+```
+   -L  = "bring a REMOTE port to me"           (remote → local)
+   -R  = "send MY port out to the remote side"   (local → remote)
+   -D  = "turn this SSH connection into a general-purpose PROXY"
+```
+
+🔐 **SECURITY**: this is a foundational **pivoting** technique in authorized penetration testing and red-team work — reaching a network segment you don't have direct access to, through a host that does, entirely inside SSH's existing encrypted channel. It's equally important from the defensive side: `AllowTcpForwarding no` in `sshd_config` (alongside the hardening directives from Chapter 21.4) disables this capability entirely for a given SSH server, which is a real, specific hardening decision worth making deliberately on any server where this capability isn't a legitimate operational need — an SSH server with forwarding enabled is, in effect, a potential network pivot point for anyone who can authenticate to it.
 📝 **EXERCISE 21**: On a lab VM you control, generate an Ed25519 key pair, add the public key to that VM's `authorized_keys` via SSH (using password auth for this one initial step, or copying it manually if that's your only current access), confirm key-based login works, and **only then** set `PasswordAuthentication no`, validate with `sshd -t`, and restart the service — keeping your original session open throughout, exactly as instructed above.
 
 ---
@@ -2992,6 +3297,29 @@ $ sudo nft add rule inet filter input iif lo accept
 ```
 The conceptual model (chains, ordered rule evaluation, first-match-wins, default policy) is the same as 22.3 — only the specific syntax and some added flexibility differ. Given active migration industry-wide, expect to encounter both `iptables` (especially on older systems, and in countless existing tutorials/scripts) and `nftables` (increasingly the default) — understanding the shared underlying concept means switching between their syntaxes is a translation exercise, not new learning.
 
+### 22.5 `firewalld`: the Red Hat-family default
+
+Chapter 22.2's UFW is a Debian/Ubuntu-family-oriented convenience layer. **`firewalld`** is the equivalent default on Red Hat-family distros (RHEL, Fedora, CentOS/Rocky) — also a front end over the same underlying `nftables`/`iptables` machinery from 22.3–22.4, but organized around a different core concept: **zones**.
+
+```
+   A ZONE is a named trust level, applied PER INTERFACE:
+
+   eth0 (internal LAN)  ──assigned to──►  zone: "internal"   (more permissive)
+   eth1 (public internet) ──assigned to──► zone: "public"      (more restrictive)
+
+   Each zone has its OWN independent rule set — the same service
+   (e.g., SSH) can be allowed on one interface's zone and blocked
+   on another's, without juggling per-rule interface matching by hand.
+```
+```
+$ sudo firewall-cmd --get-active-zones          # which zones are in use, and on which interfaces
+$ sudo firewall-cmd --zone=public --list-all       # full rule set for one zone
+$ sudo firewall-cmd --zone=public --add-service=ssh --permanent   # allow SSH in the "public" zone
+$ sudo firewall-cmd --reload                         # apply --permanent changes to the RUNNING firewall
+```
+🧭 **VERIFY — the `--permanent` flag is a common gotcha**: a `firewall-cmd` change without `--permanent` takes effect immediately but is **lost on the next reload/reboot**; `--permanent` alone writes the change to the saved configuration but does **not** apply it to the currently-running firewall until you `--reload`. Getting this backwards is a real, common way people believe a rule is active when it isn't, or believe a rule will survive a reboot when it won't — always do both, or explicitly choose one deliberately, and verify with `--list-all` afterward (Chapter 28.7's "verify after every change" habit, applied here specifically).
+
+🔐 **SECURITY**: the underlying concept — UFW's simple allow/deny list versus `firewalld`'s zone-based model versus raw `iptables`/`nftables` chains (22.3–22.4) — is the same rule-evaluation idea from 22.1 wearing three different front ends. 🧭 **VERIFY which one, if any, is active** on a system you're assessing (`systemctl status firewalld` vs. `sudo ufw status` vs. raw `iptables -L`) before assuming a particular workflow applies — running both UFW and `firewalld` simultaneously is neither supported nor meaningful, directly analogous to Chapter 27.4's warning about not running both SELinux and AppArmor at once.
 📝 **EXERCISE 22**: On a lab VM (not a machine you depend on for other access), check current firewall state with `sudo ufw status verbose` (or `sudo iptables -L -v -n` if UFW isn't installed). Following the exact safe order taught above, enable a default-deny-incoming UFW policy while explicitly allowing SSH first, and verify your existing session survives `ufw enable`.
 
 ---
@@ -3167,6 +3495,35 @@ You will encounter the concept of **log clearing/tampering** as something attack
 
 This book will not provide operational instructions for deleting or falsifying logs on systems you don't own or lack authorization to test — the defensive framing above is what's actually useful for your stated goal of becoming a competent security professional.
 
+### 24.7 `logrotate`: keeping logs from growing forever
+
+Chapter 24.3's `/var/log` files would, left unmanaged, grow without bound — eventually exhausting disk space (Chapter 16.1's `df` warning made concrete). **`logrotate`** is the standard tool that periodically renames, compresses, and eventually deletes old log files on a schedule, run itself via a systemd timer or cron job (Chapter 14.6).
+
+```
+   auth.log         (currently being WRITTEN to)
+        │  logrotate runs (e.g., daily)
+        ▼
+   auth.log          (fresh, empty — actively written to)
+   auth.log.1          (yesterday's, now static)
+   auth.log.2.gz          (2 days ago, compressed)
+   auth.log.3.gz             (3 days ago, compressed)
+   ...
+   auth.log.7.gz                (oldest KEPT copy — older ones get DELETED
+                                  once the configured retention count is exceeded)
+```
+Configuration lives in `/etc/logrotate.conf` and, more commonly, one file per service under `/etc/logrotate.d/` (mirroring the same "don't edit the shared default, drop a specific file in a `.d/` directory" convention you've already seen for `sudoers.d/`, Chapter 9.3, and `sshd_config`-adjacent drop-ins):
+```
+/var/log/nginx/*.log {
+    daily
+    rotate 14
+    compress
+    missingok
+    notifempty
+}
+```
+`rotate 14` keeps 14 old copies before deleting the oldest; `compress` gzips rotated files (Chapter 17); `missingok` and `notifempty` avoid errors on missing or empty log files.
+
+🔐 **SECURITY**: log retention length is a genuine, deliberate security decision, not just a disk-space knob — rotating too aggressively (a short `rotate` count) can mean the specific log data an incident investigation needs (Chapter 24.5) has already been deleted by the time anyone realizes an incident occurred, especially for a slow-burn compromise discovered weeks after the fact. Checking a system's actual `logrotate` retention settings, and confirming they match how far back you might realistically need to investigate, is a legitimate part of a hardening review — alongside, not instead of, the centralized/remote logging recommendation from Chapter 24.6, since rotation only manages *local* copies regardless of where else logs may also be shipped.
 📝 **EXERCISE 24**: On your lab machine, run `journalctl -u sshd --since "1 hour ago"` and `grep -E "Accepted|Failed" /var/log/auth.log` (or the Red Hat-family equivalent) side by side, and confirm they show consistent information from two different logging paths (24.3's `journald`-vs-`rsyslog` coexistence, made concrete). If you have `auditd` available, set a watch rule on `/etc/passwd`, make a harmless change with `sudo useradd` (Chapter 8.5) or similar, and confirm it appears via `ausearch`.
 
 ---
@@ -3623,6 +3980,39 @@ When examining a potentially compromised or suspicious Linux system, the questio
 
 This closing list is deliberately not new material — it is a map back onto everything this book already taught, organized as questions instead of chapters, which is exactly the mental shift this book has been building toward from Chapter 0 onward: from "I know individual Linux commands" to "I can investigate a Linux system."
 
+### 29.4 Order of volatility: what to collect first, and why
+
+Every technique in this chapter — timestamps, hashing — assumes the evidence is still there to examine. In a **live** investigation (a system you're actively responding to, not one already powered off), the *order* in which you collect evidence matters, because some evidence disappears faster than other evidence, and collecting the durable stuff first while ignoring the fragile stuff can mean losing it forever. This principle is called the **order of volatility**, and it's a foundational forensics concept independent of any specific Linux tool.
+
+```
+   MOST volatile (collect FIRST — gone in seconds/on reboot)
+        │
+        ▼
+   CPU registers, cache                    (essentially inaccessible without
+                                             specialized tooling — mentioned
+                                             for completeness, not practical here)
+   RAM contents                             (running processes, Chapter 14.2;
+                                             network connections, Chapter 19.4;
+                                             decrypted data that only exists
+                                             in memory)
+   Network state                             (active connections — Chapter 19.4's
+                                              `ss`, Chapter 18.7's ARP/neighbor table)
+   Running process state                       (Chapter 14.2, Chapter 16.3's /proc)
+   Temporary filesystem contents                 (/tmp, Chapter 2.2 — often cleared
+                                                   on reboot)
+   Disk contents                                    (persists across reboot —
+                                                       what most of this chapter
+                                                       has focused on)
+   Log files shipped to a remote                       (Chapter 24.6 — the MOST
+   collector                                            durable, precisely because
+        │                                               it survives even the local
+        ▼                                               disk being wiped)
+   LEAST volatile (can wait — durable)
+```
+
+The practical consequence for how you *sequence* an investigation: if a system is still running and you have a genuine reason to believe rebooting or shutting it down would lose something important (an active malicious connection, a process that only exists in memory, a decrypted volume), capture that volatile state (Chapter 14.2's `ps`, Chapter 19.4's `ss`, Chapter 16.3's `/proc` inspection) **before** anything that requires a reboot or extended downtime — including, notably, before running a full disk image if that process would take the system offline for hours. Conversely, once you've captured what's fragile, the disk-level evidence (Chapter 29.1–29.2) will still be there — there's no rush, and rushing disk-level work at the expense of volatile capture is how real, un-recoverable evidence gets lost.
+
+🔐 **SECURITY**: two specific Linux artifacts back this principle directly: `/var/log/wtmp` and `/var/log/btmp` are the actual on-disk files behind the `last`/`lastb` commands from Chapter 8.6 — durable, disk-based, and reasonably low on the volatility order; **live network connections and in-memory-only process state** are not backed by any file at all and vanish the moment the process exits or the system reboots, which is exactly why Chapter 28's troubleshooting layers (process/service state before logs) and this chapter's volatility order point in the same direction: **check what's fragile before what's durable**, every time, not out of habit but because the durable evidence will still be waiting for you afterward and the fragile evidence won't.
 📝 **EXERCISE 29**: On your lab VM, pick any file, note its three timestamps with `stat`, modify it with `touch`, and observe exactly which timestamps changed and which didn't. Then compute its `sha256sum`, modify one byte of its content, and recompute the hash — confirm the two hashes are completely different despite the tiny change, directly observing the avalanche property that makes hashing useful for integrity checking.
 
 ---
@@ -3701,32 +4091,39 @@ A single-page index, grouped by the chapter that teaches it in depth — use thi
 |---|---|---|
 | `pwd`, `cd`, `ls` | 2 | Navigation |
 | `mkdir`, `touch`, `cp`, `mv`, `rm`, `ln` | 3 | File/directory manipulation, links |
+| `chattr`, `lsattr` | 3 | Immutable/extended attributes, beyond rwx |
 | `cat`, `less`, `head`, `tail` | 5 | Viewing files |
 | `nano` | 5 | Simple terminal editing |
 | `vim` — modes, basic motion/edit/save (`hjkl i a Esc dd yy p x u :wq :q!`), `:w !sudo tee %` | 5 | Survival-level modal editing; full grammar, text objects, macros in Appendix F |
 | `grep` (`-E -P -o -v -w -r -n -c -m -f`), full BRE/ERE regex | 6 | Search inside text, pattern extraction |
+| `sed`, `awk` | 6 | Stream editing and field-based text processing |
 | `find` | 6 | Search the filesystem by properties |
 | `locate`, `updatedb` | 6 | Fast indexed filename search |
 | `xargs`, `tee`, `<(...)` process substitution | 4 | Turning pipelines into commands, splitting output |
 | `chmod`, `chown`, `chgrp`, `umask` | 7 | Permissions and ownership |
 | `setfacl`, `getfacl` | 7 | Access Control Lists |
 | `useradd`, `usermod`, `userdel`, `passwd`, `su`, `id`, `groups` | 8 | Users and groups |
+| `last`, `lastb`, `lastlog`, `who`, `w`, `chage` | 8 | Login history and account aging |
 | `sudo`, `visudo` | 9 | Privilege elevation |
-| `export`, `alias`, `source` | 10 | Shell environment |
+| `export`, `alias`, `source`, `history` | 10 | Shell environment and command history |
 | `jobs`, `fg`, `bg`, `kill`, `nohup` | 11 | Job control and signals |
+| `<<DELIM` heredocs, `<<<` herestrings | 11 | Inline multi-line/single-line stdin |
+| `lsmod`, `modprobe`, `modinfo` | 1 | Kernel modules |
 | `update-grub`, `grub2-mkconfig`, `grub-mkpasswd-pbkdf2` | 13 | Boot process and GRUB |
-| `ps`, `htop`, `systemctl`, `journalctl`, `crontab` | 14 | Processes and services |
+| `ps`, `htop`, `systemctl`, `journalctl`, `crontab`, `systemd-analyze security` | 14 | Processes, services, and unit-file sandboxing |
 | `apt`, `dnf`, `pacman`, `dpkg` | 15 | Package management |
 | `df`, `du`, `lsblk`, `mount`, `umount` | 16 | Disks and mounts |
+| `cryptsetup` | 16 | LUKS/dm-crypt disk encryption |
 | `tar`, `gzip`, `zip`/`unzip` | 17 | Archiving and compression |
 | `ip`, `ifconfig` (legacy) | 18 | Interfaces and addressing |
-| `ping`, `traceroute`, `dig`, `nslookup`, `ss`, `netstat` (legacy), `curl`, `tcpdump`, `lsof` | 19 | Network investigation |
-| `ssh`, `ssh-keygen`, `scp`, `sftp` | 21 | Remote access |
-| `ufw`, `iptables`, `nft` | 22 | Firewalls |
+| `ping`, `traceroute`, `dig`, `nslookup`, `ss`, `netstat` (legacy), `curl`, `tcpdump`, `lsof`, `nc` | 19 | Network investigation |
+| `ssh`, `ssh-keygen`, `scp`, `sftp`, `ssh -L/-R/-D` tunneling | 21 | Remote access and pivoting |
+| `ufw`, `iptables`, `nft`, `firewall-cmd` | 22 | Firewalls |
 | `fail2ban-client` | 23 | Brute-force protection |
+| `logrotate` | 24 | Log retention |
 | `getenforce`, `setenforce`, `restorecon`, `ausearch -m avc`, `aa-status`, `aa-enforce`/`aa-complain` | 27 | SELinux and AppArmor (mandatory access control) |
 | `namei -l`, `resolvectl status`, `ip neigh` | 28 | Systematic troubleshooting across layers |
-| `stat`, `sha256sum` | 29 | Forensics and integrity |
+| `stat`, `sha256sum` | 29 | Forensics, integrity, and order of volatility |
 | `uname`, `cat /etc/os-release` | 30 | System fingerprinting |
 
 ---
